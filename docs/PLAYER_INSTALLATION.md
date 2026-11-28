@@ -2,18 +2,18 @@
 
 This is a release-candidate package. Use a disposable save for review. It is not a public release.
 
-The package is built for Workers & Resources: Soviet Republic 1.1.1.13 (Steam build 24922914). In-game compatibility checks are still pending.
+The package targets Workers & Resources: Soviet Republic 1.2.0.9 (Steam build 26953348) and TesmioLoader v0.4.6. In-game compatibility checks are pending.
 
 ## TesmioLoader installation
 
-TesmioLoader is the primary host. Steam Workshop does not install the plugin DLL into TesmioLoader.
+TesmioLoader is the primary host. These steps install a local copy of Earthworks.
 
 1. Close the game and TesmioLoader.
-2. Install TesmioLoader in the game folder.
+2. Install TesmioLoader v0.4.6 in the game folder.
 3. Double-click `Install-TesmioPlugin.cmd`. It runs the PowerShell installer, detects the Steam library or asks for the folder, and leaves the result visible in the open window. Advanced users can run `Install-TesmioPlugin.ps1` directly.
 4. Start TesmioLoader, then start the game through it.
 
-The installer copies the DLL and enables Earthworks in TesmioLoader. Do not load Earthworks through RML in the same session.
+The installer copies the DLL and enables Earthworks in TesmioLoader. TesmioLoader v0.4.6 also scans subscribed Workshop items. If a subscribed copy includes an older Earthworks DLL, follow the [compatibility checklist](COMPATIBILITY_TESTING.md) to test the local copy. Do not load Earthworks through RML in the same session.
 
 ## Optional RML installation
 

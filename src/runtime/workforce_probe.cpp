@@ -4,6 +4,7 @@
 // Observations only: no native calls, writes, reservations or availability rules.
 #include <windows.h>
 #include "runtime.h"
+#include "native_layout.h"
 #include "workforce_probe.h"
 #include "vehicle_filter.h"
 #include "../core/productivity.h"
@@ -41,7 +42,10 @@ bool PointerList(Address address,unsigned limit,List* out)
 }
 bool Element(const List& list,unsigned index,Address* out)
 { return index<list.count && Read(list.begin+sizeof(Address)*index,out); }
-Address World() { return reinterpret_cast<Address>(host->exeBase)+0x9D4F10; }
+constexpr size_t WorldBuildingsOffset = 0x11BB8;
+constexpr size_t WorldVehiclesOffset = 0x128C8;
+constexpr size_t VehicleTypeOffset = 0x1748;
+Address World() { return reinterpret_cast<Address>(host->exeBase)+native::WorldRva; }
 bool Position(Address address,Point* out)
 { return Read(address,out) && std::isfinite(out->x) && std::isfinite(out->y) && std::isfinite(out->z)
     && std::abs(out->x)<100000 && std::abs(out->z)<100000; }
@@ -105,7 +109,7 @@ bool DescribeBuilding(Address address,unsigned slot,BuildingReading* out)
     Address type=0;
     out->slot=slot;
     if(!address || !Read(address,&out->id) || !Position(address+0x350,&out->position)
-        || !Read(address+0x318,&type) || !type || !Read(type+0x360,&out->category) || !Read(type+0x364,&out->subtype))return false;
+        || !Read(address+0x318,&type) || !type || !Read(type+0x368,&out->category) || !Read(type+0x36C,&out->subtype))return false;
     for(unsigned i=0;i+1<sizeof(out->assetName);++i) {
         char c=0;if(!Read(type+i,&c))return false;
         if(c==0)break;
@@ -138,14 +142,14 @@ bool DescribeBuilding(Address address,unsigned slot,BuildingReading* out)
 bool Resolve(const Identity& identity,Address* address)
 {
     List buildings;unsigned id=0;
-    return PointerList(World()+0x11B08,262144,&buildings) && Element(buildings,identity.slot,address)
+    return PointerList(World()+WorldBuildingsOffset,262144,&buildings) && Element(buildings,identity.slot,address)
         && *address && *address==identity.address && Read(*address,&id) && id==identity.id;
 }
 bool Vehicle(Address address,Address building,const Address* parked,unsigned parkedCount,Point origin,VehicleReading* out,Address* typeAddressOut=nullptr)
 {
     Address type=0,home=0,assigned=0;
-    if(!Read(address+4,&out->id) || !Read(address+0x1708,&type) || !type ||
-        !Read(type+0x294,&out->category) || !Read(address+0x4F0,&home) || !Read(address+0x4F8,&assigned)) return false;
+    if(!Read(address+4,&out->id) || !Read(address+VehicleTypeOffset,&type) || !type ||
+        !Read(type+native::VehicleTypeCategoryOffset,&out->category) || !Read(address+0x4F0,&home) || !Read(address+0x4F8,&assigned)) return false;
     if(typeAddressOut)*typeAddressOut=type;
     out->earthworksAllowed=IsEarthworksVehicleType(reinterpret_cast<void*>(type));
     out->groundworksMachine=IsGroundworksMachineType(reinterpret_cast<void*>(type));
@@ -290,7 +294,7 @@ bool SampleIdentity(const Identity& identity,WorkforceView* output)
         for(unsigned i=0;i<parked.count;++i)if(!Element(parked,i,&parkedAddresses[i])){next.parkedValid=false;break;}
         if(next.parkedValid)std::sort(parkedAddresses.begin(),parkedAddresses.begin()+parked.count);
     }
-    next.vehiclesValid=PointerList(World()+0x12810,65536,&vehicles);
+    next.vehiclesValid=PointerList(World()+WorldVehiclesOffset,65536,&vehicles);
     std::array<RawDiagnosticVehicle,WorkforceRows> nextRawDiagnosticVehicles{};
     unsigned nextRawDiagnosticVehicleCount=0;
     if(next.vehiclesValid)for(unsigned i=0;i<vehicles.count;++i) {
@@ -339,7 +343,7 @@ void ResetWorkforce() {view=WorkforceView{};candidates={};rawDiagnosticVehicles=
 void FindWorkforceBuildings(Point point)
 {
     ResetWorkforce();List buildings;
-    if(!PointerList(World()+0x11B08,262144,&buildings)) {strcpy_s(view.status,"Building list unavailable.");return;}
+    if(!PointerList(World()+WorldBuildingsOffset,262144,&buildings)) {strcpy_s(view.status,"Building list unavailable.");return;}
     for(unsigned i=0;i<buildings.count;++i) {
         Address address=0;BuildingReading reading;
         if(!Element(buildings,i,&address)) {ResetWorkforce();strcpy_s(view.status,"Building scan failed; no candidates retained.");return;}
@@ -360,7 +364,7 @@ bool ReadWorldEarthworksFacilities(std::array<BuildingReading,WorldEarthworksFac
     if(!out||!count||!truncated)return false;
     out->fill(BuildingReading{});*count=0;*truncated=false;
     List buildings;
-    if(!PointerList(World()+0x11B08,262144,&buildings))return false;
+    if(!PointerList(World()+WorldBuildingsOffset,262144,&buildings))return false;
     for(unsigned i=0;i<buildings.count;++i) {
         Address address=0;BuildingReading reading{};
         if(!Element(buildings,i,&address))return false;
@@ -391,7 +395,7 @@ bool IsEarthworksFacility(void* building)
 bool FindEarthworksFacility(unsigned id,BuildingReading* reading)
 {
     if(!id || !reading)return false;
-    List buildings;if(!PointerList(World()+0x11B08,262144,&buildings))return false;
+    List buildings;if(!PointerList(World()+WorldBuildingsOffset,262144,&buildings))return false;
     unsigned found=0;BuildingReading match{};
     for(unsigned i=0;i<buildings.count;++i) {
         Address address=0;BuildingReading candidate{};
@@ -406,7 +410,7 @@ bool SelectEarthworksFacility(unsigned id)
 {
     BuildingReading reading{};
     if(!FindEarthworksFacility(id,&reading))return false;
-    List buildings;if(!PointerList(World()+0x11B08,262144,&buildings))return false;
+    List buildings;if(!PointerList(World()+WorldBuildingsOffset,262144,&buildings))return false;
     Address address=0;
     if(!Element(buildings,reading.slot,&address) || !address)return false;
     unsigned liveId=0;
@@ -417,7 +421,7 @@ bool ReadEarthworksFacilityWorkforce(unsigned id,WorkforceView* out)
 {
     BuildingReading reading{};
     if(!FindEarthworksFacility(id,&reading))return false;
-    List buildings;if(!PointerList(World()+0x11B08,262144,&buildings))return false;
+    List buildings;if(!PointerList(World()+WorldBuildingsOffset,262144,&buildings))return false;
     Address address=0;unsigned liveId=0;
     if(!Element(buildings,reading.slot,&address) || !address || !Read(address,&liveId) || liveId!=id)return false;
     return SampleIdentity({reading.slot,reading.id,address},out);

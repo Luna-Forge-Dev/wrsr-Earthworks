@@ -1,27 +1,34 @@
-# Planning prototype native bindings
+# Earthworks native bindings
 
-Reference game: 1.1.1.13, Steam build 24922914, with TesmioLoader b0.3.7. Binary identities are in game-baseline.json. Runtime checks required imports and exact native hook signatures before patching. The 1.1.1.13 hook RVAs below were rechecked against the installed executable; the prologues are unchanged from 1.1.1.9.
+Current target is WRSR 1.2.0.9, Steam build 26953348, with TesmioLoader v0.4.6 and API 4. See [binary identities](game-baseline.json). The updated bindings were checked against the installed files with PE inspection and MSVC dumpbin. The loader log confirms API 4 for the previous Earthworks DLL on this host. The new build still needs [in-game review](COMPATIBILITY_TESTING.md).
 
 Reference: RepublicMP commit 630775724abd5e3346eb59f9c66e2873128d74a4, game/world.cpp, game/camera.cpp, game/input_block.cpp, determinism/sim_patches.cpp, determinism/determinism.cpp and world/terrain_hook.cpp. Prologues were independently compared with the installed executable using MSVC dumpbin.
 
 | Binding | Location / signature | Use |
 |---|---|---|
-| Main frame Late | EXE+0x30D120, void(int64 world) | Observe after native cursor picking, process queued commands |
-| World load | EXE+0x430F50, void() | Invalidate session draft and queued commands before native loading |
-| World | Inline EXE+0x9D4F10 | Cursor +0xF78; day/year/progress +0x590/594/59C |
-| Readiness | Road-network pointer EXE+0x9E46B0 and byte EXE+0x993C65 | Gate all planning queries |
-| Camera | Pointer EXE+0x9EAD10 | Copy view matrix and projection at +0xC8 for cursor projection. Project-row camera centering is disabled; TODO: investigate and use the same native camera-centering behavior as the game's entity View action before re-enabling it. |
-| Terrain | *( *(EXE+0x9941F0) +0xED8 ) | Read-only height-query object |
+| Main frame Late | EXE+0x32B8C0, void(int64 world) | Observe after native cursor picking and process queued commands |
+| World load | EXE+0x455300, void() | Invalidate session draft and queued commands before native loading |
+| World | Inline EXE+0xA1EF20 | Cursor +0xFA8. Day, year, and progress +0x5B8, +0x5BC, and +0x5C4. |
+| Readiness | Road-network pointer EXE+0xA2E760 and byte EXE+0x9DEC98 | Gate all planning queries |
+| Camera | Pointer EXE+0xA34DD0 | Copy view matrix and projection at +0xC8 for cursor projection |
+| Terrain | *( *(EXE+0x9DDC88) +0xF78 ) | Height queries and terrain edits |
 | Height | C3DDLL64 CollisionTerrainHeightOverPoint | float(void* terrain, const float* Win64 by-value vector copy) |
 | Input | 13 verified C3D_INPUT imports in EXE | Consume native input, suppress only overlay-owned input |
-| Left input latches | EXE+0xA54E90/91 | Clear while planning owns left clicks |
-| Escape latch | EXE+0xA54C91 | Clear only while text input owns keyboard |
+| Left input latches | EXE+0xA9EF50/51 | Clear while planning owns left clicks |
+| Escape latch | EXE+0xA9ED51 | Clear only while text input owns keyboard |
 | Device creation | C3DDLL64 IAT D3D11CreateDeviceAndSwapChain | Observe actual swap-chain creation after the original returns |
 | Present | IDXGISwapChain vtable slot 8 | Render overlay using copied snapshots |
-| Construction assignment filter | Inline EXE+0x161CB0, `void(world, office, construction, amount, first, second)` | Block assignment only when `office` resolves to the dedicated Earthworks building type descriptor; otherwise call the original |
-| Vehicle station slot filter | Inline EXE+0x3E3E80, `bool(world, building, vehicleType, slotHint, int* slot)` | For the exact dedicated type descriptor, reject names outside the allowed bulldozer/excavator patterns; ordinary construction offices forward unchanged. Installation requires the exact 17-byte instruction-aligned prologue |
-| Native terrain-overlap guard | EXE IAT+0x86D240 -> C3DDLL64 `EditRaiseLowerAngleLimit` at RVA 0xF9380 | Minimal hook guarded by exact IAT target, export RVA and function prologue; forwards brush center/radius to the overlap review rule, then calls the native function unchanged. Diagnostic call counts and caller/brush telemetry are removed. |
-| Native save boundary | World save path at `world+0x9F8`; save trigger at `world+0x14D35`; observed through the existing Late frame hook | Detect a native save completing, then write an atomic `earthworks.dat` companion in that save folder. On world load, restore only after its SHA-256 fingerprint matches the saved `heightmap.dds` |
+| Construction assignment filter | Inline EXE+0x17A5E0, `void(world, office, construction, amount, first, second)` | Block ordinary construction assignments to dedicated Earthworks facilities |
+| Vehicle station slot filter | Inline EXE+0x4033A0, `bool(world, building, vehicleType, slotHint, int* slot)` | Restrict dedicated Earthworks facilities to the existing bulldozer and excavator patterns |
+| Native terrain-overlap guard | EXE IAT+0x8B2280. C3DDLL64 `EditRaiseLowerAngleLimit` at RVA 0xF9EB0. | Check the exact IAT target, export RVA, and prologue. Pass the brush center and radius to the overlap review rule. |
+| Native save completion | EXE+0x450F50, `void(world*)`; 19-byte prologue verified for WRSR 1.2.0.9. The routine reads the save path at `world+0xA20`. Calls from the autosave scheduler at EXE+0x333C3B and the other observed save paths share this routine. | Detour the common native save routine and write `earthworks.dat` after it returns. This observes completed manual saves, Save As, autosaves, and `saved_last`; the latter remains intentionally skipped. Restore only after the saved `heightmap.dds` fingerprint matches. |
+| Facility and vehicle lists | `world+0x11BB8` and `world+0x128C8` | Read facility identities and assignable machine capacity |
+| Vehicle type | `vehicle+0x1748`. Name at `type+0x200` and category at `type+0x2B8`. | Read the name and category for the Earthworks filter and capacity |
+| Native UI | EXE+0x3367F0 and panel at EXE+0xA08070 | Draw terrain under native UI and distinguish cursor graphics from panels. Check the UI prologue, named graphics imports, and cursor draw call signatures. |
+
+## Historical binding notes
+
+The addresses below describe the game builds used for the earlier stages.
 
 In the accepted 0.2.0 preview, terrain/camera reads have SEH guards and no terrain-write path exists. In 0.3.0 the ordinary planning controls remain read-only, with the additional fixture-restricted native experiment described below. Planning math uses copied samples; all terrain calls occur in the native frame callback. Commands carry a world-generation token; a new load drops stale work and undo history. Stage 6 stores drafts/projects in a versioned companion file with a checksum and terrain fingerprint; no native pointer or reservation is persisted. The UI restores companion data only for an exact saved-heightmap match. Rendering also gates snapshots on the two fixed-address readiness scalars because Late stops running in menus; it does not follow terrain/camera pointers.
 

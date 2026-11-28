@@ -5,6 +5,8 @@
 - [Install the release candidate](PLAYER_INSTALLATION.md)
 - [Change log](../CHANGELOG.md)
 - [Compatibility](../COMPATIBILITY.md)
+- [WRSR 1.2.0.9 compatibility review](COMPATIBILITY_TESTING.md)
+- [Terrain mismatch review](TERRAIN_MISMATCH_TESTING.md)
 - [Known issues and limits](../KNOWN_ISSUES.md)
 - [Release readiness checklist](RELEASE_READINESS.md)
 

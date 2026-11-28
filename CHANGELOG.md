@@ -1,5 +1,25 @@
 # Change log
 
+## 0.16.90-autosave-native-save-hook — 28 November 2026
+
+- Save Earthworks companion data from the shared native save routine after it returns, covering autosave and other native save paths that the frame-polled save flag could miss.
+- Keep the existing atomic companion write and terrain fingerprint check. The game's `saved_last` exit snapshot remains intentionally skipped.
+
+## 0.16.87-delayed-facility-identity — 28 November 2026
+
+- Wait three seconds after a loaded world becomes ready before resolving saved facility links or warning about unresolved assignments. Hold the Site scheduler until that first check finishes.
+
+
+## 0.16.70-terrain-mismatch-choice — 28 November 2026
+
+- Ask the player whether to load or discard saved Earthworks data when the terrain fingerprint differs.
+- Pause restored active Sites for terrain review. Keep the saved Earthworks data while the player decides.
+
+## 0.16.69-wrsr-1.2.0.9 — 28 November 2026
+
+- Updated the native frame, world, facility, terrain, save, input, and UI bindings for WRSR 1.2.0.9.
+- Targeted TesmioLoader v0.4.6 with Tesmio API 4. In-game review is pending.
+
 ## 0.16.64-release-candidate — 14 November 2026
 
 - Moved Site centroid calculation into the core planning module.

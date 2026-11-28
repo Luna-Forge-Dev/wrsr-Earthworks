@@ -59,14 +59,16 @@ ImGuiContext* gui = nullptr;
 HWND gameWindow = nullptr;
 WNDPROC originalWndProc = nullptr;
 std::recursive_mutex guiMutex;
-RECT launcherRect{}, panelRect{}, settingsRect{}, popupRect{}, assignmentWarningRect{};
+RECT launcherRect{}, panelRect{}, settingsRect{}, popupRect{}, warningRect{};
 RECT editorRect{};
 RECT siteTableRect{}, facilityTableRect{};
 bool siteTableRectValid=false, facilityTableRectValid=false;
+RECT sitePointListRect{};
+bool sitePointListRectValid=false;
 bool panelRectValid = false;
 bool settingsRectValid = false;
 bool popupRectValid = false;
-bool assignmentWarningRectValid = false;
+bool warningRectValid = false;
 bool editorRectValid = false;
 bool panelMinimized = false;
 bool restorePanelSize = false;
@@ -105,6 +107,7 @@ constexpr ULONGLONG SitePointSelectDebounceMs=250;
 constexpr ULONGLONG SitePointPreviewCommitGraceMs=1000;
 constexpr float WholeSiteDragThresholdMeters=0.5f;
 constexpr float SitePointHitRadiusPixels=20.0f;
+constexpr float SiteEdgeInsertionMinSpacingMeters=MinSitePointSpacing*3.0f;
 struct SiteEdgePreview { unsigned edge=MaxSitePoints; float t=0.0f; ImVec2 screen{}; Point point{}; float distanceSquared=0.0f; };
 uint64_t frameGeneration = 0;
 thread_local int presentDepth = 0;
@@ -130,6 +133,12 @@ void SendSitePointCommand(Action action,uint64_t projectId,unsigned pointIndex,P
 {
     Command command{};command.action=action;command.projectId=projectId;command.pointIndex=pointIndex;
     command.point=point;command.value=additive?1.0f:0.0f;command.generation=frameGeneration;Enqueue(command);
+}
+
+void SendSitePointSelection(uint64_t projectId,uint32_t selectionMask,unsigned selectedPoint)
+{
+    Command command{};command.action=Action::SetSitePointSelection;command.projectId=projectId;
+    command.sitePointSelectionMask=selectionMask;command.pointIndex=selectedPoint;command.generation=frameGeneration;Enqueue(command);
 }
 void SendWholeSiteMove(uint64_t projectId,Point delta)
 {
@@ -161,11 +170,11 @@ bool FindSiteEdgeAtScreen(const Snapshot& s,float x,float y,SiteEdgePreview* res
         const auto& b=plan.points[(i+1)%plan.pointCount];
         const double dx=static_cast<double>(b.x)-a.x,dz=static_cast<double>(b.z)-a.z;
         const double lengthSquared=dx*dx+dz*dz;
-        if(lengthSquared<4.0*MinSitePointSpacing*MinSitePointSpacing)continue;
+        if(lengthSquared<4.0*SiteEdgeInsertionMinSpacingMeters*SiteEdgeInsertionMinSpacingMeters)continue;
         ImVec2 screenA{},screenB{};
         if(!Project(s,a,&screenA)||!Project(s,b,&screenB))continue;
         const double edgeLength=std::sqrt(lengthSquared);
-        const double minT=MinSitePointSpacing/edgeLength,maxT=1.0-minT;
+        const double minT=SiteEdgeInsertionMinSpacingMeters/edgeLength,maxT=1.0-minT;
         auto pointAt=[&](double t) {return Point{static_cast<float>(a.x+t*(b.x-a.x)),static_cast<float>(a.y+t*(b.y-a.y)),static_cast<float>(a.z+t*(b.z-a.z))};};
         auto distanceAt=[&](double t,ImVec2* projected) {
             ImVec2 screen{};if(!Project(s,pointAt(t),&screen))return std::numeric_limits<float>::infinity();
@@ -256,10 +265,16 @@ bool CursorOverEarthworksUi(LPARAM point)
         ||(panelOpen&&panelRectValid&&Hit(panelRect,point))
         ||(panelOpen&&settingsRectValid&&Hit(settingsRect,point))
         ||(panelOpen&&popupRectValid&&Hit(popupRect,point))
-        ||(assignmentWarningRectValid&&Hit(assignmentWarningRect,point))
+        ||(warningRectValid&&Hit(warningRect,point))
         ||(editorRectValid&&Hit(editorRect,point));
 }
 bool CursorOnEditingSite(const Snapshot& s);
+unsigned SitePointHandleAt(float x,float y);
+bool SitePointMoveAllowed(const Snapshot& s)
+{
+    return s.creatingSite||s.projectStatus==ProjectStatus::Queued||s.projectStatus==ProjectStatus::Running
+        ||s.projectStatus==ProjectStatus::Waiting||s.projectStatus==ProjectStatus::Paused;
+}
 Point SiteDrawingCursor(const Snapshot& s)
 {
     if(!s.creatingSite||!s.lockToGrid||!s.terrainGridValid)return s.cursor;
@@ -296,14 +311,17 @@ LRESULT CALLBACK WindowProc(HWND window,UINT message,WPARAM wParam,LPARAM lParam
         const bool ctrlOnly = (GetKeyState(VK_CONTROL) & 0x8000) &&
             !(GetKeyState(VK_SHIFT) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000) &&
             !(GetKeyState(VK_LWIN) & 0x8000) && !(GetKeyState(VK_RWIN) & 0x8000);
-        if (firstPress && ctrlOnly && GetForegroundWindow() == window && ReadSnapshot().ready) {
-            panelShortcutOwned = true;
-            if (panelMinimized) {
-                panelMinimized = false;
-                restorePanelSize = true;
+        if (firstPress && ctrlOnly && GetForegroundWindow() == window) {
+            const auto& snapshot=ReadSnapshot();
+            if (snapshot.ready && !snapshot.terrainMismatchWarning) {
+                panelShortcutOwned = true;
+                if (panelMinimized) {
+                    panelMinimized = false;
+                    restorePanelSize = true;
+                }
+                if (!panelOpen.exchange(true)) host->log("earthworks  planning panel opened with Ctrl+comma");
+                return TRUE;
             }
-            if (!panelOpen.exchange(true)) host->log("earthworks  planning panel opened with Ctrl+comma");
-            return TRUE;
         }
     }
     if (panelShortcutOwned && wParam == VK_OEM_COMMA && (message == WM_KEYUP || message == WM_SYSKEYUP)) {
@@ -337,12 +355,13 @@ LRESULT CALLBACK WindowProc(HWND window,UINT message,WPARAM wParam,LPARAM lParam
             const POINT imguiCursor{static_cast<LONG>(cursor.x*scaleX),static_cast<LONG>(cursor.y*scaleY)};
             const bool siteHit=siteTableRectValid&&PtInRect(&siteTableRect,imguiCursor)!=FALSE;
             const bool facilityHit=facilityTableRectValid&&PtInRect(&facilityTableRect,imguiCursor)!=FALSE;
-            wheelOverEarthworksTable=siteHit||facilityHit;
+            const bool pointListHit=sitePointListRectValid&&PtInRect(&sitePointListRect,imguiCursor)!=FALSE;
+            wheelOverEarthworksTable=siteHit||facilityHit||pointListHit;
             if(wheelOverEarthworksTable)
                 tableWheelCaptureUntilMs.store(GetTickCount64()+250,std::memory_order_release);
 #if defined(EARTHWORKS_DEVELOPER_UI)
             if(host&&host->log)host->log("earthworks table-wheel client=%ld,%ld imgui=%ld,%ld scale=%.3f,%.3f site=%d[%ld,%ld,%ld,%ld] facility=%d[%ld,%ld,%ld,%ld] swallowed=%d",
-                cursor.x,cursor.y,imguiCursor.x,imguiCursor.y,scaleX,scaleY,static_cast<int>(siteHit),siteTableRect.left,siteTableRect.top,siteTableRect.right,siteTableRect.bottom,
+                cursor.x,cursor.y,imguiCursor.x,imguiCursor.y,scaleX,scaleY,static_cast<int>(siteHit||pointListHit),siteTableRect.left,siteTableRect.top,siteTableRect.right,siteTableRect.bottom,
                 static_cast<int>(facilityHit),facilityTableRect.left,facilityTableRect.top,facilityTableRect.right,facilityTableRect.bottom,static_cast<int>(wheelOverEarthworksTable));
 #endif
         }
@@ -351,17 +370,13 @@ LRESULT CALLBACK WindowProc(HWND window,UINT message,WPARAM wParam,LPARAM lParam
     // While Free draw is armed, nearby draft vertices are not selection
     // targets: every map click must reach Action::Pick so it can append the
     // cursor's (possibly grid-snapped) point or close at the first vertex.
-    if(!launcherHit&&!nativeUiOccluded&&!drawingNewSite) {
-        const float mouseX=static_cast<float>(GET_X_LPARAM(lParam)),mouseY=static_cast<float>(GET_Y_LPARAM(lParam));
-        float nearestDistanceSquared=SitePointHitRadiusPixels*SitePointHitRadiusPixels;
-        for(unsigned i=0;i<siteHandleRectCount;++i)if(Hit(siteHandleRects[i],lParam)) {
-            const float centerX=(siteHandleRects[i].left+siteHandleRects[i].right)*0.5f;
-            const float centerY=(siteHandleRects[i].top+siteHandleRects[i].bottom)*0.5f;
-            const float dx=mouseX-centerX,dy=mouseY-centerY,distanceSquared=dx*dx+dy*dy;
-            if(distanceSquared<=nearestDistanceSquared) {
-                nearestDistanceSquared=distanceSquared;handleIndex=siteHandlePointIndices[i];
-            }
-        }
+    if(mousePositionMessage&&!launcherHit&&!nativeUiOccluded&&!drawingNewSite) {
+        RECT client{};GetClientRect(window,&client);
+        const ImVec2 display=ImGui::GetIO().DisplaySize;
+        const float scaleX=client.right>0?display.x/static_cast<float>(client.right):1.0f;
+        const float scaleY=client.bottom>0?display.y/static_cast<float>(client.bottom):1.0f;
+        handleIndex=SitePointHandleAt(static_cast<float>(GET_X_LPARAM(lParam))*scaleX,
+            static_cast<float>(GET_Y_LPARAM(lParam))*scaleY);
     }
     const bool shiftDown=(GetKeyState(VK_SHIFT)&0x8000)!=0;
     bool edgeInsertHandled=false,clickedSiteEdge=false;
@@ -381,7 +396,7 @@ LRESULT CALLBACK WindowProc(HWND window,UINT message,WPARAM wParam,LPARAM lParam
         const bool editable=snapshot.siteEditorOpen&&snapshot.mode==PickMode::None&&snapshot.editorPlan.complete
             &&(snapshot.creatingSite||(CursorSiteVisible(snapshot,snapshot.editingSiteId)&&snapshot.projectStatus!=ProjectStatus::Completed));
         const bool uiHit=launcherHit||(panelRectValid&&Hit(panelRect,lParam))||(settingsRectValid&&Hit(settingsRect,lParam))||(popupRectValid&&Hit(popupRect,lParam))
-            ||(assignmentWarningRectValid&&Hit(assignmentWarningRect,lParam))||(editorRectValid&&Hit(editorRect,lParam));
+            ||(warningRectValid&&Hit(warningRect,lParam))||(editorRectValid&&Hit(editorRect,lParam));
         if(editable&&!uiHit&&WorldHit(lParam)&&snapshot.cursorValid
             &&(snapshot.editorPlan.Contains(snapshot.cursor.x,snapshot.cursor.z)||clickedSiteEdge)) {
             draggingWholeSiteButtonHeld=true;draggingWholeSiteMoved=false;dragWholeSiteCommitPending=false;
@@ -389,7 +404,7 @@ LRESULT CALLBACK WindowProc(HWND window,UINT message,WPARAM wParam,LPARAM lParam
             dragWholeSiteCursor=snapshot.cursor;dragWholeSiteDelta={};startedWholeSiteDrag=true;
         }
     }
-    bool over=launcherHit||(panelRectValid&&Hit(panelRect,lParam))||(settingsRectValid&&Hit(settingsRect,lParam))||(popupRectValid&&Hit(popupRect,lParam))||(assignmentWarningRectValid&&Hit(assignmentWarningRect,lParam))||(editorRectValid&&Hit(editorRect,lParam))||handleIndex<MaxSitePoints||edgeInsertHandled||draggingWholeSiteButtonHeld||startedWholeSiteDrag;
+    bool over=launcherHit||(panelRectValid&&Hit(panelRect,lParam))||(settingsRectValid&&Hit(settingsRect,lParam))||(popupRectValid&&Hit(popupRect,lParam))||(warningRectValid&&Hit(warningRect,lParam))||(editorRectValid&&Hit(editorRect,lParam))||handleIndex<MaxSitePoints||edgeInsertHandled||draggingSitePointButtonHeld||draggingWholeSiteButtonHeld||startedWholeSiteDrag;
     if (message == WM_KILLFOCUS) { mouseCapture=false; keyboardCapture=false; leftRelease=false; draggingWholeSiteButtonHeld=false;draggingWholeSiteMoved=false;dragWholeSiteCommitPending=false;escapeKeyDown=false; escapeOwned=false; escapeCapture=false; if(systemCursorHiddenForPanel&&cursorToRestore)SetCursor(cursorToRestore);systemCursorHiddenForPanel=false;cursorToRestore=nullptr; }
     bool escapeMessage=false;
     if(message==WM_KEYDOWN && wParam==VK_ESCAPE) {
@@ -410,7 +425,10 @@ LRESULT CALLBACK WindowProc(HWND window,UINT message,WPARAM wParam,LPARAM lParam
         if(escapeOwned) escapeCapture=false;
         escapeOwned=false;
     }
-    if (message == WM_MOUSEMOVE) mouseCapture=over;
+    // Keep the game cursor live during a point drag. Capturing relative mouse
+    // input while the cursor crosses another point handle stalls the terrain
+    // cursor, so the preview can appear to move only when the drag ends.
+    if (message == WM_MOUSEMOVE) mouseCapture=over&&!draggingSitePointButtonHeld;
     const bool leftMessage = message == WM_LBUTTONDOWN || message == WM_LBUTTONUP || message == WM_LBUTTONDBLCLK;
     if(message==WM_LBUTTONDOWN&&handleIndex<MaxSitePoints&&GetForegroundWindow()==gameWindow) {
         const auto& snapshot=ReadSnapshot();
@@ -423,7 +441,7 @@ LRESULT CALLBACK WindowProc(HWND window,UINT message,WPARAM wParam,LPARAM lParam
         } else {
         const uint32_t pointBit=1u<<handleIndex;
         const bool wasSoleSelected=!shiftDown&&snapshot.selectedSitePoint==handleIndex&&snapshot.selectedSitePointsMask==pointBit;
-        draggingSitePoint=!shiftDown?handleIndex:static_cast<unsigned>(MaxSitePoints);
+        draggingSitePoint=!shiftDown&&SitePointMoveAllowed(snapshot)?handleIndex:static_cast<unsigned>(MaxSitePoints);
         draggingSitePointButtonHeld=draggingSitePoint<MaxSitePoints;
         dragSitePointCommitPending=false;
         dragWholeSiteCommitPending=false;
@@ -433,7 +451,12 @@ LRESULT CALLBACK WindowProc(HWND window,UINT message,WPARAM wParam,LPARAM lParam
         }
     }
     if(message==WM_MOUSEMOVE&&!nativeUiOccluded&&draggingSitePointButtonHeld&&draggingSitePoint<MaxSitePoints&&(wParam&MK_LBUTTON)) {
-        const auto& snapshot=ReadSnapshot();if(snapshot.cursorValid) {
+        const auto& snapshot=ReadSnapshot();
+        if(!SitePointMoveAllowed(snapshot)) {
+            draggingSitePointButtonHeld=false;draggingSitePoint=static_cast<unsigned>(MaxSitePoints);
+            draggingSitePointMoved=false;dragSitePointArmedAt=0;dragSitePointCommitPending=false;
+            SetInteractiveSitePreview(0,nullptr);
+        } else if(snapshot.cursorValid) {
             dragSitePoint=snapshot.cursor;
             const float dx=dragSitePoint.x-dragSitePointStart.x,dz=dragSitePoint.z-dragSitePointStart.z;
             if(GetTickCount64()>=dragSitePointArmedAt&&dx*dx+dz*dz>0.25f)draggingSitePointMoved=true;
@@ -468,7 +491,7 @@ LRESULT CALLBACK WindowProc(HWND window,UINT message,WPARAM wParam,LPARAM lParam
     if(message==WM_LBUTTONUP&&draggingSitePointButtonHeld&&draggingSitePoint<MaxSitePoints) {
         draggingSitePointButtonHeld=false;
         const auto& snapshot=ReadSnapshot();if(snapshot.cursorValid)dragSitePoint=snapshot.cursor;
-        if(GetTickCount64()>=dragSitePointArmedAt&&draggingSitePointMoved&&(snapshot.editingSiteId||snapshot.creatingSite)) {
+        if(SitePointMoveAllowed(snapshot)&&GetTickCount64()>=dragSitePointArmedAt&&draggingSitePointMoved&&(snapshot.editingSiteId||snapshot.creatingSite)) {
             SendSitePointCommand(Action::MoveSitePoint,snapshot.editingSiteId,draggingSitePoint,dragSitePoint);
             if(snapshot.siteEditorOpen&&draggingSitePoint<snapshot.editorPlan.pointCount) {
                 Plan livePlan{};
@@ -479,6 +502,7 @@ LRESULT CALLBACK WindowProc(HWND window,UINT message,WPARAM wParam,LPARAM lParam
         } else {
             draggingSitePoint=static_cast<unsigned>(MaxSitePoints);draggingSitePointMoved=false;
             dragSitePointArmedAt=0;dragSitePointCommitPending=false;
+            if(!SitePointMoveAllowed(snapshot))SetInteractiveSitePreview(0,nullptr);
         }
     }
     if(message==WM_LBUTTONDOWN&&!launcherHit&&panelOpen&&editorRectValid&&!editorWasDragged.load()&&GetForegroundWindow()==gameWindow) {
@@ -486,7 +510,8 @@ LRESULT CALLBACK WindowProc(HWND window,UINT message,WPARAM wParam,LPARAM lParam
         if(snapshot.siteEditorOpen&&!snapshot.creatingSite&&snapshot.mode==PickMode::None) {
             const bool insidePanel=(panelRectValid&&Hit(panelRect,lParam))||(settingsRectValid&&Hit(settingsRect,lParam))||(popupRectValid&&Hit(popupRect,lParam));
             const bool insideEditor=Hit(editorRect,lParam);
-            if(!insidePanel&&!insideEditor&&!CursorOnEditingSite(snapshot))Send(Action::CloseSiteEditor);
+        if(!insidePanel&&!insideEditor&&handleIndex>=MaxSitePoints&&!edgeInsertHandled
+            &&!draggingSitePointButtonHeld&&!CursorOnEditingSite(snapshot))Send(Action::CloseSiteEditor);
         }
     }
     const bool mapPick = mapPickCapture && !nativeUiOccluded && !over && WorldHit(lParam);
@@ -608,6 +633,34 @@ void DrawSitePointHandles(const Snapshot& s,const Plan& p)
         siteHandlePointIndices[siteHandleRectCount++]=i;
     }
 }
+unsigned SitePointHandleAt(float x,float y)
+{
+    unsigned nearest=MaxSitePoints;
+    float nearestDistanceSquared=SitePointHitRadiusPixels*SitePointHitRadiusPixels;
+    for(unsigned i=0;i<siteHandleRectCount;++i) {
+        const RECT& rect=siteHandleRects[i];
+        if(x<rect.left||x>=rect.right||y<rect.top||y>=rect.bottom)continue;
+        const float centerX=(rect.left+rect.right)*0.5f,centerY=(rect.top+rect.bottom)*0.5f;
+        const float dx=x-centerX,dy=y-centerY,distanceSquared=dx*dx+dy*dy;
+        if(distanceSquared<=nearestDistanceSquared) {
+            nearestDistanceSquared=distanceSquared;nearest=siteHandlePointIndices[i];
+        }
+    }
+    return nearest;
+}
+unsigned HoveredSiteMapPoint(const Snapshot& s)
+{
+    if(!panelOpen||!s.siteEditorOpen||!s.cameraValid)return MaxSitePoints;
+    const ImVec2 mouse=ImGui::GetIO().MousePos;
+    if(!std::isfinite(mouse.x)||!std::isfinite(mouse.y)||mouse.x<0.0f||mouse.y<0.0f
+        ||(panelRectValid&&mouse.x>=panelRect.left&&mouse.x<panelRect.right&&mouse.y>=panelRect.top&&mouse.y<panelRect.bottom)
+        ||(settingsRectValid&&mouse.x>=settingsRect.left&&mouse.x<settingsRect.right&&mouse.y>=settingsRect.top&&mouse.y<settingsRect.bottom)
+        ||(editorRectValid&&mouse.x>=editorRect.left&&mouse.x<editorRect.right&&mouse.y>=editorRect.top&&mouse.y<editorRect.bottom)
+        ||(popupRectValid&&mouse.x>=popupRect.left&&mouse.x<popupRect.right&&mouse.y>=popupRect.top&&mouse.y<popupRect.bottom)
+        ||(warningRectValid&&mouse.x>=warningRect.left&&mouse.x<warningRect.right&&mouse.y>=warningRect.top&&mouse.y<warningRect.bottom)
+        ||NativeUiOccludes(mouse.x,mouse.y))return MaxSitePoints;
+    return SitePointHandleAt(mouse.x,mouse.y);
+}
 void DrawSiteEdgeInsertionPreview(const Snapshot& s)
 {
     const auto& mouse=ImGui::GetIO().MousePos;
@@ -661,7 +714,7 @@ void DrawPreview(const Snapshot& s)
     if (!s.ready || !s.cameraValid) {SetInteractiveSitePreview(0,nullptr);return;}
     const bool editorTerrainVisible=s.siteEditorOpen&&(s.creatingSite||CursorSiteVisible(s,s.editingSiteId));
     Plan liveSitePlan{};const Plan* livePlan=nullptr;uint64_t liveSiteId=0;
-    if(editorTerrainVisible&&draggingSitePointButtonHeld&&draggingSitePoint<MaxSitePoints&&draggingSitePointMoved
+    if(editorTerrainVisible&&SitePointMoveAllowed(s)&&draggingSitePointButtonHeld&&draggingSitePoint<MaxSitePoints&&draggingSitePointMoved
         &&draggingSitePoint<s.editorPlan.pointCount) {
         liveSiteId=s.creatingSite?0:s.editingSiteId;
         if(BuildDraggedSitePlan(s.editorPlan,draggingSitePoint,dragSitePoint,&liveSitePlan))livePlan=&liveSitePlan;
@@ -679,7 +732,7 @@ void DrawPreview(const Snapshot& s)
             if(BuildTranslatedSitePlan(s.editorPlan,dragWholeSiteDelta,&liveSitePlan))livePlan=&liveSitePlan;
         }
     }
-    if(!livePlan&&dragSitePointCommitPending&&editorTerrainVisible&&draggingSitePoint<s.editorPlan.pointCount) {
+    if(!livePlan&&SitePointMoveAllowed(s)&&dragSitePointCommitPending&&editorTerrainVisible&&draggingSitePoint<s.editorPlan.pointCount) {
         const auto& point=s.editorPlan.points[draggingSitePoint];
         const float dx=point.x-dragSitePoint.x,dz=point.z-dragSitePoint.z;
         if(dx*dx+dz*dz<=0.25f||GetTickCount64()-dragSitePointReleasedAt>=SitePointPreviewCommitGraceMs) {
@@ -766,9 +819,29 @@ bool CursorOnEditingSite(const Snapshot& s)
 void DrawSiteEditor(const Snapshot& s,ImVec2 display);
 void DrawPanelPaper(bool headerOnly);
 void DrawSiteEditorPaper(ImVec2 pos,ImVec2 size,bool headerOnly);
+void DrawTerrainMismatchWarning(const Snapshot& s,ImVec2 display)
+{
+    const float width=std::min(440.0f,std::max(160.0f,display.x-20.0f));
+    ImGui::SetNextWindowPos({display.x*0.5f,display.y*0.5f},ImGuiCond_Always,{0.5f,0.5f});
+    ImGui::SetNextWindowSize({width,0.0f},ImGuiCond_Always);
+    if (ImGui::Begin("Earthworks | Terrain changed",nullptr,ImGuiWindowFlags_AlwaysAutoResize|
+        ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoCollapse|ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::TextWrapped("This save's terrain changed since the last time Earthworks was active. Load the saved Sites and pause active work for review, "
+            "or remove all old Earthworks data from this save.");
+        if (s.terrainMismatchDiscardFailed)
+            ImGui::TextWrapped("Could not remove the saved Earthworks data. Try again or load the Sites.");
+        ImGui::Spacing();
+        if (ImGui::Button("Load Sites anyway")) Send(Action::LoadMismatchedSites);
+        ImGui::SameLine();
+        if (ImGui::Button("Discard old Earthworks data")) Send(Action::DiscardMismatchedSites);
+        RememberRect(&warningRect);
+        warningRectValid=true;
+    }
+    ImGui::End();
+}
+
 void DrawFacilityAssignmentWarning(const Snapshot& s,ImVec2 display)
 {
-    assignmentWarningRectValid=false;
     if(!s.ready||!s.facilityAssignmentWarning)return;
     const ImVec2 size{560.0f,184.0f};
     ImGui::SetNextWindowPos({std::max(8.0f,(display.x-size.x)*0.5f),std::max(8.0f,(display.y-size.y)*0.5f)},ImGuiCond_Always);
@@ -799,7 +872,7 @@ void DrawFacilityAssignmentWarning(const Snapshot& s,ImVec2 display)
     const ImVec2 okSize{110.0f,34.0f};
     ImGui::SetCursorScreenPos({pos.x+(windowSize.x-okSize.x)*0.5f,pos.y+130.0f});
     if(ImGui::Button("OK",okSize))Send(Action::RemoveUnresolvedFacilityAssignments);
-    RememberRect(&assignmentWarningRect);assignmentWarningRectValid=true;
+    RememberRect(&warningRect);warningRectValid=true;
     ImGui::End();
 }
 void DrawSettingsPanel(ImVec2 display)
@@ -880,7 +953,7 @@ void DrawLauncher(const Snapshot& snapshot, ImVec2 display)
     static bool gripHeld = false;
     static bool positionChanged = false;
     launcherRect = {};
-    if (!snapshot.ready || display.x < 1.0f || display.y < 1.0f) {
+    if (!snapshot.ready || snapshot.terrainMismatchWarning || display.x < 1.0f || display.y < 1.0f) {
         if (positionChanged) SaveGlobalSettings();
         gripHeld = positionChanged = false;
         return;
@@ -978,12 +1051,18 @@ void DrawInterface(const Snapshot& s)
     nameTextEditing = false;
     settingsDistanceEditing = false;
     popupRectValid=false;
-    assignmentWarningRectValid=false;
+    warningRectValid=false;
     siteTableRectValid=false;
     facilityTableRectValid=false;
+    sitePointListRectValid=false;
     frameGeneration=s.generation;
     SetWinterWireframeMode(HighContrastColors());
-    if (!s.ready) { panelOpen=false; panelRectValid=false;settingsRectValid=false; popupRectValid=false; assignmentWarningRectValid=false;editorRectValid=false; }
+    if (!s.ready || s.terrainMismatchWarning) {
+        panelOpen=false;
+        panelRectValid=false;
+        settingsRectValid=false;
+        editorRectValid=false;
+    }
     if(panelOpen && s.cameraValid && s.workforce.buildingValid) {
         const auto p=s.workforce.building.position;
         const auto colour=IM_COL32(255,100,255,255);
@@ -993,6 +1072,7 @@ void DrawInterface(const Snapshot& s)
     }
     const auto display=ImGui::GetIO().DisplaySize;
     if (!s.ready) {panelRectValid=false;settingsRectValid=false;popupRectValid=false;editorRectValid=false;return;}
+    if (s.terrainMismatchWarning) {DrawTerrainMismatchWarning(s,display);return;}
     if (!panelOpen) {panelRectValid=false;settingsRectValid=false;settingsOpen=false;popupRectValid=false;editorRectValid=false;DrawFacilityAssignmentWarning(s,display);return;}
     const float panelWidth=std::min(580.0f,std::max(480.0f,display.x-20.0f));
     constexpr float listHeightReduction=122.5f;
@@ -1408,6 +1488,7 @@ void DrawInterface(const Snapshot& s)
 }
 void DrawSiteEditor(const Snapshot& s,ImVec2 display)
 {
+    SetHoveredSitePoint(0,MaxSitePoints);
     static char renameBuffer[MaxSavedNameBytes+1]{};
     static char draftNameBuffer[MaxSavedNameBytes+1]{};
     static bool draftNameWasActive=false;
@@ -1429,8 +1510,10 @@ void DrawSiteEditor(const Snapshot& s,ImVec2 display)
     const bool activeSite=s.projectStatus==ProjectStatus::Running||s.projectStatus==ProjectStatus::Waiting;
     const bool showFacilityBlock=!s.creatingSite&&!finishedSite&&!activeSite
         &&s.assignedFacilityCount==0&&!showActionError;
-    const float width=420.0f,fullHeight=(s.creatingSite?686.0f:716.0f)
-        +(s.siteDraftError[0]?64.0f:0.0f)+(showActionError?96.0f:0.0f)+(showFacilityBlock?48.0f:0.0f);
+    const float width=420.0f,desiredHeight=(s.creatingSite?806.0f:772.0f)
+        +(showActionError?96.0f:0.0f)+(showFacilityBlock?48.0f:0.0f);
+    const float maximumHeight=std::max(360.0f,display.y-82.0f);
+    const float editorHeight=std::min(desiredHeight,maximumHeight);
     double groundTotal=0;for(float value:plan.ground)groundTotal+=value;
     const float groundMean=plan.ground.empty()?plan.target:static_cast<float>(groundTotal/static_cast<double>(plan.ground.size()));
     Point anchor{(plan.a.x+plan.b.x)*0.5f,groundMean,(plan.a.z+plan.b.z)*0.5f};
@@ -1445,19 +1528,21 @@ void DrawSiteEditor(const Snapshot& s,ImVec2 display)
         editorMinimized=false;
         if(!editorPositionInitialized) {
             const float x=std::clamp(72.0f,12.0f,std::max(12.0f,display.x-width-12.0f));
-            const float y=std::clamp(155.0f,70.0f,std::max(70.0f,display.y-fullHeight-12.0f));
+            const float y=std::clamp(155.0f,70.0f,std::max(70.0f,display.y-editorHeight-12.0f));
             editorPosition={x,y};
             editorPositionInitialized=true;
         }
         editorPosition.x=std::clamp(editorPosition.x,12.0f,std::max(12.0f,display.x-width-12.0f));
-        editorPosition.y=std::clamp(editorPosition.y,70.0f,std::max(70.0f,display.y-fullHeight-12.0f));
+        editorPosition.y=std::clamp(editorPosition.y,70.0f,std::max(70.0f,display.y-editorHeight-12.0f));
     }
-    const float height=editorMinimized?52.0f:fullHeight;
+    editorPosition.x=std::clamp(editorPosition.x,12.0f,std::max(12.0f,display.x-width-12.0f));
+    editorPosition.y=std::clamp(editorPosition.y,70.0f,std::max(70.0f,display.y-editorHeight-12.0f));
+    const float height=editorMinimized?52.0f:editorHeight;
     ImGui::SetNextWindowPos(editorPosition,ImGuiCond_Always);
     ImGui::SetNextWindowSize({width,height},ImGuiCond_Always);
     ImGui::PushStyleColor(ImGuiCol_WindowBg,{0,0,0,0});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize,0.0f);
-    ImGui::Begin("##EarthworksSiteEditor",nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
+    ImGui::Begin("##EarthworksSiteEditor",nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();ImGui::PopStyleColor();
     const auto pos=ImGui::GetWindowPos(),size=ImGui::GetWindowSize();
     DrawSiteEditorPaper(pos,size,editorMinimized);
@@ -1633,29 +1718,65 @@ void DrawSiteEditor(const Snapshot& s,ImVec2 display)
     const unsigned selectedPoint=std::min<unsigned>(s.selectedSitePoint,plan.pointCount-1);
     static float editHeight=0;
     static uint64_t seenEditorRevision=~uint64_t{0},seenEditorSite=~uint64_t{0};
-    if(seenEditorRevision!=s.revision||seenEditorSite!=s.editingSiteId) {
-        editHeight=plan.points[selectedPoint].y;seenEditorRevision=s.revision;seenEditorSite=s.editingSiteId;
+    static unsigned seenEditorPoint=~0u;
+    if(seenEditorRevision!=s.revision||seenEditorSite!=s.editingSiteId||seenEditorPoint!=selectedPoint) {
+        editHeight=plan.points[selectedPoint].y;seenEditorRevision=s.revision;seenEditorSite=s.editingSiteId;seenEditorPoint=selectedPoint;
     }
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{4.0f,4.0f});
     ImGui::Text("Points: %u / %zu (minimum spacing 5 m)",static_cast<unsigned>(plan.pointCount),MaxSitePoints);
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
     const auto& input=ImGui::GetIO();
     const uint32_t selectedMask=s.selectedSitePointsMask;
     unsigned selectedCount=0;for(unsigned i=0;i<plan.pointCount;++i)if(selectedMask&(1u<<i))++selectedCount;
-    char pointLabel[48]{};
-    if(!selectedCount)strcpy_s(pointLabel,"No points selected");
-    else if(selectedCount>1)sprintf_s(pointLabel,"%u points selected",selectedCount);
-    else sprintf_s(pointLabel,"Point %u",selectedPoint+1);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{10.0f,5.0f});
-    if(ImGui::BeginCombo("##SelectedSitePoint",pointLabel)) {
-        for(unsigned i=0;i<plan.pointCount;++i) {
-            char label[64]{};sprintf_s(label,"%s Point %u  (%.1f, %.1f)",(selectedMask&(1u<<i))?"[x]":"[ ]",i+1,plan.points[i].x,plan.points[i].z);
-            const bool selected=(selectedMask&(1u<<i))!=0;
-            if(ImGui::Selectable(label,selected))SendSitePointCommand(Action::SelectSitePoint,s.editingSiteId,i,{},input.KeyShift);
-            if(selected)ImGui::SetItemDefaultFocus();
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{6.0f,4.0f});
+    ImGui::Text("%u selected",selectedCount);ImGui::SameLine();
+    const float actionWidth=(ImGui::GetContentRegionAvail().x-2.0f*ImGui::GetStyle().ItemSpacing.x)/3.0f;
+    if(ImGui::Button("All",{actionWidth,ImGui::GetFrameHeight()}))SendSitePointSelection(s.editingSiteId,plan.pointCount==MaxSitePoints?UINT32_MAX:((1u<<plan.pointCount)-1u),selectedPoint);
+    ImGui::SameLine();if(ImGui::Button("None",{actionWidth,ImGui::GetFrameHeight()}))SendSitePointSelection(s.editingSiteId,0,selectedPoint);
+    ImGui::SameLine();if(ImGui::Button("Invert",{actionWidth,ImGui::GetFrameHeight()}))SendSitePointSelection(s.editingSiteId,(plan.pointCount==MaxSitePoints?UINT32_MAX:((1u<<plan.pointCount)-1u))&~selectedMask,selectedPoint);
+    const float pointRowHeight=ImGui::GetFrameHeight()+2.0f;
+    const float pointListHeight=pointRowHeight*4.0f+2.0f*ImGui::GetStyle().WindowPadding.y+2.0f*ImGui::GetStyle().ChildBorderSize;
+    if(ImGui::BeginChild("##SitePointList",{ImGui::GetContentRegionAvail().x,pointListHeight},ImGuiChildFlags_Borders,ImGuiWindowFlags_None)) {
+        unsigned hoveredPoint=MaxSitePoints;
+        if(ImGui::BeginTable("##SitePointRows",3,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_NoSavedSettings)) {
+            ImGui::TableSetupColumn("##Selection",ImGuiTableColumnFlags_WidthFixed,25.0f);
+            ImGui::TableSetupColumn("##Point",ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("##Height",ImGuiTableColumnFlags_WidthFixed,68.0f);
+            for(unsigned i=0;i<plan.pointCount;++i) {
+                const bool selected=(selectedMask&(1u<<i))!=0;
+                ImGui::TableNextRow(ImGuiTableRowFlags_None,pointRowHeight);
+                ImGui::PushID(static_cast<int>(i));
+                bool rowHovered=false;
+                ImGui::TableNextColumn();
+                bool checked=selected;
+                if(ImGui::Checkbox("##selected",&checked))SendSitePointCommand(Action::SelectSitePoint,s.editingSiteId,i,{},true);
+                rowHovered|=ImGui::IsItemHovered();
+                ImGui::TableNextColumn();
+                char label[64]{};sprintf_s(label,"Point %u  (%.1f, %.1f)",i+1,plan.points[i].x,plan.points[i].z);
+                ImGui::PushStyleColor(ImGuiCol_Header,{0,0,0,0});
+                ImGui::PushStyleColor(ImGuiCol_HeaderHovered,{0,0,0,0});
+                ImGui::PushStyleColor(ImGuiCol_HeaderActive,{0,0,0,0});
+                if(ImGui::Selectable(label,selected,ImGuiSelectableFlags_None,{0.0f,pointRowHeight}))SendSitePointCommand(Action::SelectSitePoint,s.editingSiteId,i,{},input.KeyShift);
+                ImGui::PopStyleColor(3);
+                rowHovered|=ImGui::IsItemHovered();
+                ImGui::TableNextColumn();
+                char heightLabel[32]{};sprintf_s(heightLabel,"%.2f m",plan.points[i].y);
+                const float textWidth=ImGui::CalcTextSize(heightLabel).x;
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX()+std::max(0.0f,ImGui::GetContentRegionAvail().x-textWidth-4.0f));
+                ImGui::AlignTextToFramePadding();ImGui::TextUnformatted(heightLabel);
+                rowHovered|=ImGui::IsItemHovered();
+                if(rowHovered)hoveredPoint=i;
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0,rowHovered?IM_COL32(229,194,150,255)
+                    :(selected?IM_COL32(213,172,119,255):IM_COL32(0,0,0,0)));
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
         }
-        ImGui::EndCombo();
+        if(hoveredPoint==MaxSitePoints)hoveredPoint=HoveredSiteMapPoint(s);
+        SetHoveredSitePoint(s.creatingSite?0:s.editingSiteId,hoveredPoint);
+        RememberTableRect(&sitePointListRect,&sitePointListRectValid,ImGui::GetWindowPos(),ImGui::GetWindowSize());
     }
+    ImGui::EndChild();
+    ImGui::TextDisabled("Shift-click toggles individual points.");
     ImGui::PopStyleVar();
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{4.0f,4.0f});
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{10.0f,5.0f});
@@ -1675,7 +1796,7 @@ void DrawSiteEditor(const Snapshot& s,ImVec2 display)
     ImGui::SameLine();
     GameIconButton("##TargetHeightHelp",targetHeightInfoIcon,"i","Click −/+ to adjust by 1 m. Hold Ctrl for 10 m.\nHold Shift while clicking −/+ to adjust every point in the shape.\nShift-click points to toggle them in the selection.\nHeight entry and map sampling affect selected points; −/+ preserve their height differences.",{heightControlHeight,heightControlHeight});
     ImGui::SameLine();
-    if(ImGui::Button("Sample selected",{104.0f,heightControlHeight}))Send(Action::SampleSiteTarget);
+    if(ImGui::Button("Sample selected",{128.0f,heightControlHeight}))Send(Action::SampleSiteTarget);
     ImGui::EndDisabled();
     ImGui::PopStyleVar();
     const bool finishedShape=plan.complete;

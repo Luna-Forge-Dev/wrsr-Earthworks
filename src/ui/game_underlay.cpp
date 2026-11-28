@@ -11,27 +11,33 @@
 #include <cstring>
 #include <mutex>
 #include <shared_mutex>
-#include <string>
 
 namespace ew {
 namespace {
-// WRSR 1.1.1.13 interface routine. The prologue was checked in the updated
-// executable; keep this checked so a later update cannot splice into new code.
-constexpr size_t UiRoutineRva = 0x317D30;
+// WRSR 1.2.0.9 interface routine and graphics bindings.
+constexpr size_t UiRoutineRva = 0x3367F0;
 constexpr unsigned char UiRoutineBytes[] = {
     0x40,0x55,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,
-    0x48,0x8D,0xAC,0x24,0xD0,0xD4,0xFF,0xFF
+    0x48,0x8D,0xAC,0x24,0xC0,0xD4,0xFF,0xFF
 };
 constexpr size_t UiRoutineStolen = sizeof(UiRoutineBytes);
-constexpr size_t PanelRva = 0x9BE060;
-constexpr size_t PanelBeginIat = 0x86C918;
-constexpr size_t PanelDrawIat = 0x86C860;
-constexpr size_t PanelEndIat = 0x86C8F8;
-constexpr size_t RotationIat = 0x86D000;
-constexpr size_t CurrentShadersRva = 0x9EAD08;
-constexpr size_t WhiteTextureRva = 0x9E0B38;
-constexpr size_t ScreenWidthRva = 0x99528C;
-constexpr size_t ScreenHeightRva = 0x995274;
+constexpr size_t PanelRva = 0xA08070;
+constexpr size_t PanelBeginIat = 0x8B19B8;
+constexpr size_t PanelDrawIat = 0x8B1900;
+constexpr size_t PanelEndIat = 0x8B1998;
+constexpr size_t RotationIat = 0x8B2050;
+constexpr size_t CurrentShadersRva = 0xA34DC8;
+constexpr size_t WhiteTextureRva = 0xA2ABE8;
+constexpr size_t ScreenWidthRva = 0x9E0374;
+constexpr size_t ScreenHeightRva = 0x9E0370;
+constexpr char PanelDrawSymbol[] = "?Draw@C3D_PANEL2D@@QEAAXMMMMM_N@Z";
+struct NativeUiImport { size_t rva; const char* symbol; };
+constexpr NativeUiImport NativeUiImports[] = {
+    {PanelBeginIat, "?BeginDraw@C3D_PANEL2D@@QEAAXPEBD_N@Z"},
+    {PanelDrawIat, PanelDrawSymbol},
+    {PanelEndIat, "?EndDraw@C3D_PANEL2D@@QEAAXXZ"},
+    {RotationIat, "?C3DVec3GetRotationXY@@YAXPEAVC3DVECTOR3@@PEBV1@@Z"},
+};
 constexpr size_t PanelSize = 0x288;
 constexpr size_t PanelPos = 0x290;
 constexpr size_t PanelRotation = 0x2A8;
@@ -45,47 +51,47 @@ constexpr size_t GroupCount = 14;
 constexpr float ShadeRowPixels = 5.0f;
 constexpr size_t MaxNativeUiRects = 8192;
 
-// WRSR 1.1.1.13 calls to C3D_PANEL2D::Draw for cursor graphics. Match the
+// WRSR 1.2.0.9 calls to C3D_PANEL2D::Draw for cursor graphics. Match the
 // draw call because controls can use the same textures.
 // Each entry gives the call RVA and the eight bytes that follow it.
 struct CursorDrawCall { size_t rva; uint64_t followingBytes; };
 constexpr CursorDrawCall CursorDrawCalls[] = {
     // Pointer draws in other native screens.
-    {0x0B050D, 0x000001D024848B41ULL},
-    {0x26244F, 0xFF0075BC040D8D48ULL},
+    {0x0C80ED, 0x000001D024848B41ULL},
+    {0x27D74F, 0xFF0078A9140D8D48ULL},
     // Resize, arrow, selected tool, cursor extension and free move.
-    {0x32712D, 0x5E38880D100F44F3ULL},
-    {0x32723C, 0x000000ADE8BE8341ULL},
-    {0x32751D, 0x480000B7709E8B49ULL},
-    {0x327669, 0x000000ADE8BE8341ULL},
-    {0x3277BE, 0x0F44F300000723E9ULL},
+    {0x345DA5, 0x60C1EC0D100F44F3ULL},
+    {0x345EB4, 0x000000AE18BE8341ULL},
+    {0x346195, 0x480000B8009E8B49ULL},
+    {0x3462E1, 0x000000AE18BE8341ULL},
+    {0x346436, 0x0F44F300000723E9ULL},
     // Radiation meter back, trim and front.
-    {0x3278D2, 0x4800000F6C968D49ULL},
-    {0x327990, 0xBF0D8D48CB280F41ULL},
-    {0x327B53, 0x480000B7789E8B49ULL},
+    {0x34654A, 0x4800000F9C968D49ULL},
+    {0x346608, 0x570D8D48CB280F41ULL},
+    {0x3467CB, 0x480000B8089E8B49ULL},
     // Arrow and free-move variants.
-    {0x327C5B, 0x000000ADE8BE8341ULL},
-    {0x327D81, 0x5E2C340D100F44F3ULL},
-    {0x327EC0, 0x5E2AF50D100F44F3ULL},
+    {0x3468D3, 0x000000AE18BE8341ULL},
+    {0x3469F9, 0x60B5980D100F44F3ULL},
+    {0x346B38, 0x60B4590D100F44F3ULL},
     // Tool indicators drawn beside the pointer. The tool controls and text
     // boxes have separate draw calls and remain part of native UI capture.
-    {0x32818B, 0x480000F640968B41ULL},
-    {0x3283FE, 0x00031C908B068B48ULL},
-    {0x3285E2, 0x8B0000F7A0868B49ULL},
-    {0x3287DF, 0x8500011A14968B41ULL},
-    {0x328AB6, 0x8B0000F800868B49ULL},
-    {0x328D1C, 0x8B0000F858868B49ULL},
-    {0x328FEC, 0x8B0000FAF0868B49ULL},
-    {0x3292B9, 0x8B0000F8B0868B49ULL},
-    {0x32951B, 0x8B0000FA98868B49ULL},
-    {0x329816, 0x8B0000FA18868B49ULL},
-    {0x329AB5, 0x8B0000FA20868B49ULL},
-    {0x329EDB, 0x8B0000F908868B49ULL},
-    {0x32A1A8, 0x8B0000F968868B49ULL},
-    {0x32A3C3, 0x8B0000FA40868B49ULL},
-    {0x32A62E, 0x8B0000FA30868B49ULL},
-    {0x32A873, 0x8B0000F9C0868B49ULL},
-    {0x32AA63, 0x8B0000F9C0868B49ULL},
+    {0x346E05, 0x480000F6E0968B41ULL},
+    {0x34708D, 0x00031C908B078B48ULL},
+    {0x347270, 0x8B0000F840868B49ULL},
+    {0x34746D, 0x8500011AB4968B41ULL},
+    {0x347746, 0x8B0000F8A0868B49ULL},
+    {0x3479AC, 0x8B0000F8F8868B49ULL},
+    {0x347C7C, 0x8B0000FB90868B49ULL},
+    {0x347F49, 0x8B0000F950868B49ULL},
+    {0x3481AB, 0x8B0000FB38868B49ULL},
+    {0x3484A6, 0x8B0000FAB8868B49ULL},
+    {0x348745, 0x8B0000FAC0868B49ULL},
+    {0x348B6B, 0x8B0000F9A8868B49ULL},
+    {0x348E38, 0x8B0000FA08868B49ULL},
+    {0x349053, 0x8B0000FAE0868B49ULL},
+    {0x3492BE, 0x8B0000FAD0868B49ULL},
+    {0x349503, 0x8B0000FA60868B49ULL},
+    {0x3496F3, 0x8B0000FA60868B49ULL},
 };
 constexpr size_t IndirectCallSize = 6;
 std::array<uintptr_t, std::size(CursorDrawCalls)> cursorDrawReturns{};
@@ -105,6 +111,8 @@ Plan interactivePreviewPlan{};
 uint64_t interactivePreviewSiteId=0;
 bool interactivePreviewActive=false;
 std::atomic<bool> winterWireframeMode{false};
+std::atomic<uint64_t> hoveredSiteId{0};
+std::atomic<unsigned> hoveredSitePoint{MaxSitePoints};
 struct UiRect { float left=0,top=0,right=0,bottom=0; };
 std::array<UiRect,MaxNativeUiRects> nativeUiRects{};
 size_t nativeUiRectCount=0;
@@ -265,13 +273,16 @@ void Collect(const Snapshot& s, float width, float height,const Plan* livePlan,u
     if(s.siteEditorOpen&&editorVisible) {
         const auto& editor=livePlan?*livePlan:s.editorPlan;
         const uint32_t selectedMask=s.selectedSitePointsMask;
+        const uint64_t hoveredId=hoveredSiteId.load(std::memory_order_relaxed);
+        const unsigned hoveredPoint=hoveredSitePoint.load(std::memory_order_relaxed);
         for(unsigned i=0;i<editor.pointCount;++i) {
             float x=0,y=0;
             if(!Project(s,editor.points[i],width,height,&x,&y))continue;
             const bool primary=i==s.selectedSitePoint;
+            const bool hovered=s.editingSiteId==hoveredId&&i==hoveredPoint;
             const bool selected=primary||(selectedMask&(1u<<i));
-            const float radius=primary?8.0f:(selected?7.0f:6.0f);
-            const int fillGroup=primary?11:(selected?12:13);
+            const float radius=hovered?11.0f:(primary?8.0f:(selected?7.0f:6.0f));
+            const int fillGroup=(primary||hovered)?11:(selected?12:13);
             AddScreenCross(x,y,radius,10,fillGroup);
             float ground=0;
             if(!editor.GroundAt(editor.points[i].x,editor.points[i].z,&ground)
@@ -356,31 +367,6 @@ void DrawGroup(unsigned char* base, const SegmentGroup& group)
             draw(panel,0,0,1,1,0,true);
         }
     } __finally { std::memcpy(panel+PanelSize,saved,sizeof(saved)); }
-}
-
-bool FindExportNameForAddress(HMODULE module,const void* address,std::string* name)
-{
-    if(!module||!address||!name)return false;
-    const auto* base=reinterpret_cast<const unsigned char*>(module);
-    const auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-    if(dos->e_magic!=IMAGE_DOS_SIGNATURE)return false;
-    const auto* nt=reinterpret_cast<const IMAGE_NT_HEADERS64*>(base+dos->e_lfanew);
-    if(nt->Signature!=IMAGE_NT_SIGNATURE||nt->OptionalHeader.Magic!=IMAGE_NT_OPTIONAL_HDR64_MAGIC)return false;
-    const auto directory=nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
-    if(!directory.VirtualAddress||directory.Size<sizeof(IMAGE_EXPORT_DIRECTORY))return false;
-    const auto* exports=reinterpret_cast<const IMAGE_EXPORT_DIRECTORY*>(base+directory.VirtualAddress);
-    const auto* functions=reinterpret_cast<const DWORD*>(base+exports->AddressOfFunctions);
-    const auto* names=reinterpret_cast<const DWORD*>(base+exports->AddressOfNames);
-    const auto* ordinals=reinterpret_cast<const WORD*>(base+exports->AddressOfNameOrdinals);
-    for(DWORD i=0;i<exports->NumberOfNames;++i) {
-        const WORD ordinal=ordinals[i];
-        if(ordinal>=exports->NumberOfFunctions)continue;
-        if(base+functions[ordinal]==address) {
-            *name=reinterpret_cast<const char*>(base+names[i]);
-            return !name->empty();
-        }
-    }
-    return false;
 }
 
 bool ReadNativeUiRect(void* panel,UiRect* output)
@@ -504,25 +490,33 @@ __int64 HookedUiRoutine(void* world)
 bool InstallGameUnderlay(const TsmHost* hookHost)
 {
     if(!hookHost||!hookHost->exeBase||hookHost->exeSize<UiRoutineRva+UiRoutineStolen||!hookHost->installInlineHook) return false;
+    if(std::memcmp(hookHost->exeBase+UiRoutineRva,UiRoutineBytes,UiRoutineStolen)!=0) {
+        hookHost->log("earthworks  native UI routine signature mismatch");
+        return false;
+    }
+    auto graphics=static_cast<HMODULE>(hookHost->engineModule);
+    if(!graphics||!hookHost->findIatSlot||!hookHost->patchIat)return false;
+    for(const auto& item:NativeUiImports) {
+        const auto target=GetProcAddress(graphics,item.symbol);
+        auto** slot=reinterpret_cast<void**>(hookHost->findIatSlot(hookHost->exeModule,"C3DDLL64.dll",item.symbol));
+        if(!target||!slot||slot!=reinterpret_cast<void**>(hookHost->exeBase+item.rva)
+            ||*slot!=reinterpret_cast<void*>(target)) {
+            hookHost->log("earthworks  native UI import mismatch for %s",item.symbol);
+            return false;
+        }
+    }
     boundHost=hookHost;
     VerifyCursorDrawCalls(*hookHost);
-    auto* drawSlot=reinterpret_cast<void**>(hookHost->exeBase+PanelDrawIat);
-    HMODULE graphics=GetModuleHandleW(L"C3DDLL64.dll");
-    std::string drawSymbol;
-    if(drawSlot&&*drawSlot&&FindExportNameForAddress(graphics,*drawSlot,&drawSymbol)
-        &&hookHost->findIatSlot&&hookHost->patchIat
-        &&hookHost->findIatSlot(hookHost->exeModule,"C3DDLL64.dll",drawSymbol.c_str())==drawSlot
-        &&hookHost->patchIat(hookHost->exeModule,"C3DDLL64.dll",drawSymbol.c_str(),reinterpret_cast<void*>(HookedPanelDraw),
-            reinterpret_cast<void**>(&originalPanelDraw),"Earthworks native UI click occlusion")) {
-        nativeUiCaptureInstalled.store(originalPanelDraw!=nullptr,std::memory_order_release);
-    }
     if(!hookHost->installInlineHook(hookHost->exeBase+UiRoutineRva,reinterpret_cast<void*>(HookedUiRoutine),
         reinterpret_cast<void**>(&originalUi),UiRoutineBytes,UiRoutineStolen,"Earthworks terrain wireframe under native UI")) {
         boundHost=nullptr;
         return false;
     }
-    hookHost->log("earthworks  native UI click occlusion %s%s",nativeUiCaptureInstalled.load()?"installed":"unavailable",
-        drawSymbol.empty()?"":" via C3D_PANEL draw capture");
+    if(hookHost->patchIat(hookHost->exeModule,"C3DDLL64.dll",PanelDrawSymbol,reinterpret_cast<void*>(HookedPanelDraw),
+        reinterpret_cast<void**>(&originalPanelDraw),"Earthworks native UI click occlusion")) {
+        nativeUiCaptureInstalled.store(originalPanelDraw!=nullptr,std::memory_order_release);
+    }
+    hookHost->log("earthworks  native UI click occlusion %s",nativeUiCaptureInstalled.load()?"installed":"unavailable");
     if (nativeUiCaptureInstalled.load()) {
         hookHost->log("earthworks  native cursor draw signatures matched %u/%u",
             static_cast<unsigned>(cursorDrawReturnCount), static_cast<unsigned>(std::size(CursorDrawCalls)));
@@ -563,6 +557,12 @@ void SetInteractiveSitePreview(uint64_t siteId,const Plan* plan)
     std::lock_guard<std::mutex> lock(interactivePreviewMutex);
     if(!plan){interactivePreviewActive=false;interactivePreviewSiteId=0;return;}
     interactivePreviewPlan=*plan;interactivePreviewSiteId=siteId;interactivePreviewActive=true;
+}
+
+void SetHoveredSitePoint(uint64_t siteId,unsigned pointIndex)
+{
+    hoveredSiteId.store(siteId,std::memory_order_relaxed);
+    hoveredSitePoint.store(pointIndex,std::memory_order_relaxed);
 }
 
 void SetWinterWireframeMode(bool enabled)

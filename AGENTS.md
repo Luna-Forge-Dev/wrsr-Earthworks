@@ -1,5 +1,10 @@
 # Earthworks Planning collaboration instructions
 
+## Workers & Resources: Soviet Republic modding
+
+- Always use ASD-STE100.
+- Before starting work on a Workers & Resources: Soviet Republic mod, read `WRSR-MODDING-GUIDELINES.md` in the user's home `.codex` directory.
+
 These instructions record the user's explicit workflow preferences for this project.
 
 - Latest user instruction: "Dont do the tests yourself, just provide me with test instructions". The user performs all in-game tests from now on. Do not launch/control the game, trigger terrain edits, save/reload test worlds or perform gameplay verification on the user's behalf. Provide an identifiable build and clear test instructions, then use the user's reported results for stage acceptance. Read-only source/log inspection, implementation, builds and appropriate non-game checks remain allowed within authorized work; do not imply these are user in-game acceptance.

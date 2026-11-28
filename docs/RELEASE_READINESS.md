@@ -13,13 +13,13 @@ The user confirmed this candidate scope on 14 November 2026. Decision D163 recor
 - No fuel, money, or quarried-stone accounting for terrain work. The decision log records these as future work.
 - No public upload as part of this candidate review. Decision D15 keeps publishing separate.
 
-The current compatibility reference is Workers & Resources: Soviet Republic 1.1.1.13, Steam build 24922914, and TesmioLoader b0.3.7 with Tesmio API 4. The plugin also has an RML fallback. The plugin does not reject a game by whole-file hash or executable timestamp. Native hooks check their target signatures. This is the recorded target, not a claim that the latest build has passed in-game compatibility checks.
+The current build is `0.16.70-terrain-mismatch-choice`. It targets Workers & Resources: Soviet Republic 1.2.0.9 (Steam build 26953348) and TesmioLoader v0.4.6 with Tesmio API 4. Native hooks check their target signatures. Complete the [compatibility review](COMPATIBILITY_TESTING.md) and the [terrain mismatch review](TERRAIN_MISMATCH_TESTING.md).
 
-Do not load Earthworks through TesmioLoader and RML in the same game session. Workshop subscription does not install the Tesmio plugin DLL. The player must use the package installer or install the DLL in TesmioLoader's `plugins` folder.
+Do not load Earthworks through TesmioLoader and RML in the same game session. Use the installer for a local build. Check its loaded version and path because TesmioLoader v0.4.6 also scans subscribed Workshop items.
 
 ## Current evidence
 
-- Build `0.16.64-release-candidate` is the current candidate. Its version comes from the root `VERSION` file and feeds CMake, the plugin, and the generated RML manifest.
+- The candidate version comes from the root `VERSION` file and feeds CMake, the plugin, and the generated RML manifest.
 - The actual in-game Workshop item ID is `3839682596`. Its metadata and preview are stored under `assets/workshop` and feed the release package.
 - The release builder stages the three facilities, plugin, loader files, installer and CMD wrapper, description, preview, and license notices in Workshop item `3839682596`. It preserves that item's current metadata. It does not include developer source or review documents. The corresponding source remains in the public repository.
 - The user reports active playtesting over several days. The user confirms that facility costs, terrain editing, Tesmio use, and saving/loading work.

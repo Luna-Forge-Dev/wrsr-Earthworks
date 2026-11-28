@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <unknwn.h>
 #include "runtime.h"
+#include "native_layout.h"
 #include "save_store.h"
 #include "vehicle_filter.h"
 #include "native_terrain_edit_hook.h"
@@ -18,6 +19,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -35,6 +37,11 @@ Snapshot published, current;
 std::deque<Command> commands;
 History history;
 DurableState durableState;
+struct PendingTerrainState {
+    DurableState state;
+    MismatchedCompanion companion;
+};
+std::optional<PendingTerrainState> pendingTerrainState;
 uint64_t selectedProjectId=0;
 uint64_t editingSiteId=0;
 unsigned selectedSitePointIndex=0;
@@ -43,7 +50,6 @@ bool siteEditorOpen=false,creatingSite=false;
 std::unordered_map<uint64_t,std::string> siteActionErrors;
 SiteShapeMode shapeMode=SiteShapeMode::FreeDraw;
 bool siteDraftLockToGrid=false;
-bool savePending = false;
 bool loadMessagePending = false;
 bool facilityAssignmentWarningPending = false;
 bool facilityIdentityCheckAfterLoad = false;
@@ -53,6 +59,8 @@ ULONGLONG lastFacilityRefresh = 0;
 ULONGLONG lastProjectFacilityReadings = 0;
 ULONGLONG lastWorldFacilityScan = 0;
 ULONGLONG lastFacilityIdentityReconcile = 0;
+ULONGLONG worldReadyAt = 0;
+constexpr ULONGLONG FacilityIdentityLoadSettleMs = 3000;
 size_t lastUnresolvedFacilityIdentityCount = static_cast<size_t>(-1);
 ULONGLONG lastEditorVolumeEstimate = 0;
 uint64_t editorVolumeSiteId = 0;
@@ -92,11 +100,13 @@ void SelectSingleSitePoint(unsigned index)
 }
 using LateFn = void (*)(__int64);
 using LoadFn = void (*)();
+using NativeSaveFn = void (*)(void*);
 using HeightFn = float (*)(void*, const float*);
 using RaiseFn = void (*)(void*,const float*,float,float,float,float,bool);
 using TextureFn = void (*)(void*);
 LateFn originalLate = nullptr;
 LoadFn originalLoad = nullptr;
+NativeSaveFn originalNativeSave = nullptr;
 HeightFn heightQuery = nullptr;
 RaiseFn raiseLower = nullptr;
 TextureFn openHeightmap = nullptr, closeHeightmap = nullptr;
@@ -111,27 +121,30 @@ using ConstructionAssignFn = void (*)(void*,void*,void*,float,bool,bool);
 ConstructionAssignFn originalConstructionAssign = nullptr;
 using VehicleSlotFn = unsigned char (*)(void*,void*,void*,uintptr_t,int*);
 VehicleSlotFn originalVehicleSlot = nullptr;
-// WRSR 1.1.1.13 (Steam build 24922914). The instruction prologues remain
-// unchanged from 1.1.1.9, but the functions moved in the updated executable.
-constexpr size_t LateRva = 0x30D120, LoadRva = 0x430F50, ConstructionAssignRva=0x161CB0, VehicleSlotRva=0x3E3E80;
+// WRSR 1.2.0.9 (Steam build 26953348).
+constexpr size_t LateRva = 0x32B8C0, LoadRva = 0x455300, NativeSaveRva=0x450F50, ConstructionAssignRva=0x17A5E0, VehicleSlotRva=0x4033A0;
+constexpr size_t RoadNetworkRva = 0xA2E760, WorldReadyRva = 0x9DEC98;
+constexpr size_t CameraRva = 0xA34DD0, SceneRva = 0x9DDC88, SceneTerrainOffset = 0xF78;
+constexpr size_t LeftHeldRva = 0xA9EF50, LeftPressedRva = 0xA9EF51, EscapePressedRva = 0xA9ED51;
 const unsigned char lateBytes[] = {0x40,0x55,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,0x48,0x8D,0xAC,0x24,0xE0,0xDB,0xFF,0xFF};
-const unsigned char loadBytes[] = {0x40,0x55,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,0x48,0x8D,0xAC,0x24,0x00,0x38,0xFF,0xFF};
+const unsigned char loadBytes[] = {0x40,0x55,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,0x48,0x8D,0xAC,0x24,0xF0,0x33,0xFF,0xFF};
+const unsigned char nativeSaveBytes[] = {0x4C,0x8B,0xDC,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,0x48,0x81,0xEC,0x40,0x0A,0x00,0x00};
 const unsigned char constructionAssignBytes[] = {0x48,0x8B,0xC4,0xF3,0x0F,0x11,0x58,0x20,0x4C,0x89,0x40,0x18,0x48,0x89,0x50,0x10,0x53,0x56};
 const unsigned char vehicleSlotBytes[] = {0x44,0x89,0x4C,0x24,0x20,0x53,0x56,0x41,0x54,0x41,0x55,0x41,0x56,0x48,0x83,0xEC,0x50};
 bool ReadNative(Snapshot* out)
 {
     __try {
         auto* b = host->exeBase;
-        out->ready = *reinterpret_cast<void**>(b + 0x9E46B0) != nullptr && b[0x993C65] != 0;
+        out->ready = *reinterpret_cast<void**>(b + RoadNetworkRva) != nullptr && b[WorldReadyRva] != 0;
         if (!out->ready) return true;
-        const auto* world = b + 0x9D4F10;
-        std::memcpy(&out->cursor, world + 0xF78, sizeof(Point));
+        const auto* world = b + native::WorldRva;
+        std::memcpy(&out->cursor, world + 0xFA8, sizeof(Point));
         out->cursorValid = std::isfinite(out->cursor.x) && std::isfinite(out->cursor.y) && std::isfinite(out->cursor.z)
             && (out->cursor.x != 0 || out->cursor.z != 0);
-        out->day = *reinterpret_cast<const int*>(world+0x590);
-        out->year = *reinterpret_cast<const int*>(world+0x594);
-        out->time = *reinterpret_cast<const float*>(world+0x59C);
-        const auto* camera = *reinterpret_cast<unsigned char**>(b+0x9EAD10);
+        out->day = *reinterpret_cast<const int*>(world+0x5B8);
+        out->year = *reinterpret_cast<const int*>(world+0x5BC);
+        out->time = *reinterpret_cast<const float*>(world+0x5C4);
+        const auto* camera = *reinterpret_cast<unsigned char**>(b+CameraRva);
         out->cameraValid = camera != nullptr;
         if (camera) {
             std::memcpy(out->view, camera, sizeof(out->view));
@@ -143,9 +156,9 @@ bool ReadNative(Snapshot* out)
 bool ReadHeight(float x, float z, float* out)
 {
     __try {
-        const auto* scene = *reinterpret_cast<unsigned char**>(host->exeBase+0x9941F0);
+        const auto* scene = *reinterpret_cast<unsigned char**>(host->exeBase+SceneRva);
         if (!scene) return false;
-        auto* terrain = *reinterpret_cast<void* const*>(scene+0xED8);
+        auto* terrain = *reinterpret_cast<void* const*>(scene+SceneTerrainOffset);
         if (!terrain) return false;
         const float p[] = {x, 0, z};
         *out = heightQuery(terrain, p);
@@ -205,8 +218,8 @@ void UpdateEditorLiveVolumes()
 void* TerrainObject()
 {
     __try {
-        auto* holder=*reinterpret_cast<unsigned char**>(host->exeBase+0x9941F0);
-        return holder ? *reinterpret_cast<void* const*>(holder+0xED8) : nullptr;
+        auto* holder=*reinterpret_cast<unsigned char**>(host->exeBase+SceneRva);
+        return holder ? *reinterpret_cast<void* const*>(holder+SceneTerrainOffset) : nullptr;
     } __except(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 }
 bool ReadTerrainGrid(void* terrain,TerrainGrid* out)
@@ -299,7 +312,7 @@ bool AvailabilitySignal()
     // These two fixed-address scalars outlive worlds. Late stops running in
     // menus, so the renderer also gates snapshots on this lifecycle signal.
     // No terrain/camera object is followed or queried from the renderer.
-    __try { return host->exeBase[0x993C65] != 0 && *reinterpret_cast<void**>(host->exeBase+0x9E46B0) != nullptr; }
+    __try { return host->exeBase[WorldReadyRva] != 0 && *reinterpret_cast<void**>(host->exeBase+RoadNetworkRva) != nullptr; }
     __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 void Message(const char* text) { strcpy_s(current.message, text); }
@@ -541,10 +554,11 @@ void ResetWorld()
     const auto generation = current.generation+1;
     current = Snapshot{}; current.generation = generation;
     siteActionErrors.clear();
+    pendingTerrainState.reset();
     SelectSingleSitePoint(0);
-    durableState = DurableState{}; selectedProjectId=0;editingSiteId=0;siteEditorOpen=false;creatingSite=false;shapeMode=SiteShapeMode::FreeDraw;siteDraftLockToGrid=false; savePending = false; loadMessagePending = false;facilityAssignmentWarningPending=false;facilityIdentityCheckAfterLoad=false;unresolvedFacilityAssignments.clear();lastSimulationHour=-1;projectSchedulerDirty=true;
+    durableState = DurableState{}; selectedProjectId=0;editingSiteId=0;siteEditorOpen=false;creatingSite=false;shapeMode=SiteShapeMode::FreeDraw;siteDraftLockToGrid=false; loadMessagePending = false;facilityAssignmentWarningPending=false;facilityIdentityCheckAfterLoad=false;unresolvedFacilityAssignments.clear();lastSimulationHour=-1;projectSchedulerDirty=true;
     lastEditorVolumeEstimate=0;editorVolumeSiteId=0;cachedEditorVolumes={};cachedEditorVolumesValid=false;
-    lastWorldFacilityScan=0;lastFacilityIdentityReconcile=0;lastUnresolvedFacilityIdentityCount=static_cast<size_t>(-1);
+    lastWorldFacilityScan=0;lastFacilityIdentityReconcile=0;worldReadyAt=0;lastUnresolvedFacilityIdentityCount=static_cast<size_t>(-1);
     durableState.projects.push_back({1,"Project 1",{}});
     durableState.selectedProjectId=1;
     history.Reset(); panelOpen = false; mouseCapture = false; keyboardCapture = false; mapPickCapture = false; escapeCapture = false;
@@ -744,9 +758,23 @@ bool MeasureTerrainWork(const Plan& plan,const TerrainGrid& grid,const GridRect&
     *total=volume;
     return true;
 }
+void RestoreDurableState(DurableState&& loaded)
+{
+    durableState=std::move(loaded);
+    facilityIdentityCheckAfterLoad=true;
+    lastFacilityIdentityReconcile=0;
+    lastUnresolvedFacilityIdentityCount=static_cast<size_t>(-1);
+    current.plan=durableState.draft;
+    RefreshProjectStatus();
+    if(current.projectFacilityId)SelectEarthworksFacility(current.projectFacilityId);
+    ++current.revision;
+}
+
 void Process(const Command& command)
 {
     if (command.generation != current.generation || !current.ready) return;
+    if (pendingTerrainState && command.action!=Action::LoadMismatchedSites
+        && command.action!=Action::DiscardMismatchedSites) return;
     switch(command.action) {
     case Action::AddProjectFacility:
     case Action::RemoveProjectFacility:
@@ -765,6 +793,31 @@ void Process(const Command& command)
         break;
     }
     switch(command.action) {
+    case Action::LoadMismatchedSites: {
+        if (!pendingTerrainState) break;
+        auto loaded=std::move(pendingTerrainState->state);
+        pendingTerrainState.reset();
+        for (auto& site:loaded.earthworks) {
+            if (site.status==ProjectStatus::Running || site.status==ProjectStatus::Waiting)
+                site.status=ProjectStatus::Paused;
+            if (site.status==ProjectStatus::Paused) site.needsReview=true;
+        }
+        RestoreDurableState(std::move(loaded));
+        Message("Loaded saved Earthworks Sites. Review paused Sites before resuming work.");
+        host->log("earthworks  loaded mismatched companion by request; active Sites paused for terrain review");
+        break;
+    }
+    case Action::DiscardMismatchedSites:
+        if (!pendingTerrainState) break;
+        if (!DiscardMismatchedCompanion(pendingTerrainState->companion)) {
+            current.terrainMismatchDiscardFailed=true;
+            host->log("earthworks  could not discard mismatched companion; choice remains pending");
+            break;
+        }
+        pendingTerrainState.reset();
+        Message("Discarded saved Earthworks data for this save.");
+        host->log("earthworks  discarded mismatched companion by request");
+        break;
     case Action::SettingsChanged:
         RefreshProjectStatus();
         ++current.revision;
@@ -964,6 +1017,17 @@ pick_done:
             else selectedSitePointIndex=command.pointIndex;
         } else {
             SelectSingleSitePoint(command.pointIndex);
+        }
+        RefreshProjectStatus();break;
+    }
+    case Action::SetSitePointSelection: {
+        const Plan* plan=creatingSite?&current.plan:nullptr;
+        if(!plan)if(auto* site=FindProject(editingSiteId))plan=&site->plan;
+        if(!plan)break;
+        selectedSitePointsMask=ValidPointMask(command.sitePointSelectionMask,plan->pointCount);
+        if(selectedSitePointsMask) {
+            if(command.pointIndex<plan->pointCount&&(selectedSitePointsMask&PointMask(command.pointIndex)))selectedSitePointIndex=command.pointIndex;
+            else for(unsigned i=0;i<plan->pointCount;++i)if(selectedSitePointsMask&PointMask(i)){selectedSitePointIndex=i;break;}
         }
         RefreshProjectStatus();break;
     }
@@ -1355,15 +1419,15 @@ pick_done:
             }
             if(restarting)project.plan=std::move(refreshed);
             project.totalWorkM3=static_cast<float>(totalWork);
-            project.progress=totalWork<=1e-6?1.0f:(restarting?0.0f:std::clamp(project.progress,0.0f,0.999999f));
-            project.status=totalWork<=1e-6?ProjectStatus::Completed:ProjectStatus::Running;
+            project.progress=restarting?0.0f:(totalWork<=1e-6?1.0f:std::clamp(project.progress,0.0f,0.999999f));
+            project.status=restarting?ProjectStatus::Paused:(totalWork<=1e-6?ProjectStatus::Completed:ProjectStatus::Running);
             if(project.status==ProjectStatus::Completed)completedSiteId=project.id;
             project.needsReview=false;project.workRemainderM3=0;project.allocatedRateUnits=0;project.allocatedMachines=0;project.allocatedWorkers=0;
             host->log("earthworks  site=%llu %s terrain work=%.3f m3",static_cast<unsigned long long>(project.id),restarting?"restarted":"started",totalWork);
             lastSimulationHour=SimulationHourClock(current);
             ClearSiteActionError(project.id);
             if(!completedSiteId)RefreshProjectStatus();
-            Message(totalWork<=1e-6?"Site is already at its saved target height.":(restarting?"Site restarted from the current terrain using its saved shape and target heights.":"Site started. It works when its priority receives Project facility capacity."));break;
+            Message(restarting?"Site restarted and paused from the current terrain. Resume it when ready.":(totalWork<=1e-6?"Site is already at its saved target height.":"Site started. It works when its priority receives Project facility capacity."));break;
         }
         if(completedSiteId) {MoveCompletedSiteToProjectEnd(completedSiteId);RefreshProjectStatus();}
         break;
@@ -1478,7 +1542,7 @@ pick_done:
             }
             RefreshProjectStatus();break;
         }
-        if(!SaveDurableState(host,host->exeBase+0x9D4F10,cleaned)) {
+        if(SaveDurableState(host,host->exeBase+native::WorldRva,cleaned)!=StateSaveResult::Saved) {
             Message("Could not update the saved Earthworks assignments. The warning remains open.");
             host->log("earthworks  refused to remove %zu unresolved assignment(s): companion save update failed",removed);
             break;
@@ -1753,7 +1817,10 @@ void Tick()
     if (wasReady && !current.ready) ResetWorld();
     UpdateTerrainGridSnapshot();
     const auto reconcileNow=GetTickCount64();
-    if(current.ready&&reconcileNow-lastFacilityIdentityReconcile>=1000) {
+    if(!wasReady&&current.ready)worldReadyAt=reconcileNow;
+    const bool facilityLoadSettled=!facilityIdentityCheckAfterLoad
+        ||(worldReadyAt&&reconcileNow-worldReadyAt>=FacilityIdentityLoadSettleMs);
+    if(current.ready&&facilityLoadSettled&&reconcileNow-lastFacilityIdentityReconcile>=1000) {
         lastFacilityIdentityReconcile=reconcileNow;
         ReconcileSavedFacilities();
     }
@@ -1780,7 +1847,7 @@ void Tick()
     }
     current.canUndo = history.CanUndo(); current.canRedo = history.CanRedo();
     if(current.ready)TickWorkforce();
-    if(current.ready)TickProjectRunner();
+    if(current.ready&&!facilityIdentityCheckAfterLoad)TickProjectRunner();
     UpdateEditorLiveVolumes();
     const auto facilityNow=GetTickCount64();
     if(current.projectQueued && current.projectFacilityId && facilityNow-lastFacilityRefresh>=500) {
@@ -1789,47 +1856,57 @@ void Tick()
     current.workforce=ReadWorkforce();
     UpdateSiteDraftValidation();
     current.facilityAssignmentWarning=facilityAssignmentWarningPending;
+    current.terrainMismatchWarning=pendingTerrainState.has_value();
     { std::lock_guard<std::mutex> lock(dataMutex); published = current; }
 }
 void HookedLate(__int64 world)
 {
     ClearInputLatches();
-    void* worldObject=reinterpret_cast<void*>(world);
-    if (SaveIsActive(worldObject)) savePending=true;
     originalLate(world);
-    if (SaveIsActive(worldObject)) savePending=true;
-    else if (savePending) {
-        durableState.draft=current.plan;
-        if (SaveDurableState(host,worldObject,durableState)) host->log("earthworks  durable state saved with matching terrain fingerprint");
-        else host->log("earthworks  durable state was not saved; native save is intact");
-        savePending=false;
-    }
     try { Tick(); } catch (...) { host->log("earthworks  preview tick failed; disabling input capture"); panelOpen = false; }
+}
+void HookedNativeSave(void* world)
+{
+    // The native save routine is shared by manual saves, Save As, autosaves,
+    // and the saved_last exit snapshot. Persist Earthworks only after its full
+    // native snapshot has been written, so the terrain fingerprint binds to
+    // the exact slot that was just saved.
+    originalNativeSave(world);
+    if (pendingTerrainState) {
+        host->log("earthworks  skipped companion save while the terrain mismatch choice is pending");
+        return;
+    }
+    durableState.draft=current.plan;
+    switch (SaveDurableState(host,world,durableState)) {
+    case StateSaveResult::Saved:
+        host->log("earthworks  durable state saved after native save completion");
+        break;
+    case StateSaveResult::SkippedExitSnapshot:
+        host->log("earthworks  skipped companion save for the game's exit snapshot (saved_last)");
+        break;
+    case StateSaveResult::Failed:
+        host->log("earthworks  failed to save durable state after native save completion");
+        break;
+    }
 }
 void HookedLoad()
 {
     ResetWorld();
     originalLoad();
-    DurableState loaded;
-    const auto loadResult=LoadDurableState(host,host->exeBase+0x9D4F10,&loaded);
+    PendingTerrainState loaded;
+    const auto loadResult=LoadDurableState(host,host->exeBase+native::WorldRva,&loaded.state,&loaded.companion);
     if (loadResult==StateLoadResult::Loaded) {
-        durableState=std::move(loaded);
-        facilityIdentityCheckAfterLoad=true;
-        lastFacilityIdentityReconcile=0;lastUnresolvedFacilityIdentityCount=static_cast<size_t>(-1);
-        ReconcileSavedFacilities();
-        current.plan=durableState.draft;
-        RefreshProjectStatus();
-        if(current.projectFacilityId)SelectEarthworksFacility(current.projectFacilityId);
-        ++current.revision;
+        RestoreDurableState(std::move(loaded.state));
         Message("Restored saved Earthworks drafts and projects.");
         loadMessagePending=true;
         host->log("earthworks  companion state restored after terrain fingerprint matched");
-    } else if(loadResult==StateLoadResult::TerrainMismatch || loadResult==StateLoadResult::Corrupt) {
-        Message(loadResult==StateLoadResult::TerrainMismatch
-            ? "Saved Earthworks data belongs to different terrain. No plans were restored; terrain was not changed."
-            : "Saved Earthworks data is damaged or from an older WIP version. No plans were restored; terrain was not changed.");
+    } else if(loadResult==StateLoadResult::TerrainMismatch) {
+        pendingTerrainState=std::move(loaded);
+        host->log("earthworks  companion terrain mismatch; waiting for player choice");
+    } else if(loadResult==StateLoadResult::Corrupt) {
+        Message("Saved Earthworks data is damaged or from an older WIP version. No plans were restored; terrain was not changed.");
         loadMessagePending=true;
-        host->log("earthworks  companion refused (%s); loaded save remains unchanged",loadResult==StateLoadResult::TerrainMismatch?"terrain mismatch":"corrupt data");
+        host->log("earthworks  companion refused (corrupt data); loaded save remains unchanged");
     } else {
         host->log(loadResult==StateLoadResult::Missing
             ? "earthworks  no companion state in this save"
@@ -2001,8 +2078,8 @@ bool LeftTaken() { return mouseCapture || leftRelease; }
 void ClearInputLatches()
 {
     __try {
-        if (LeftTaken()) { host->exeBase[0xA54E90]=0; host->exeBase[0xA54E91]=0; }
-        if (keyboardCapture) host->exeBase[0xA54C91]=0;
+        if (LeftTaken()) { host->exeBase[LeftHeldRva]=0; host->exeBase[LeftPressedRva]=0; }
+        if (keyboardCapture) host->exeBase[EscapePressedRva]=0;
     } __except(EXCEPTION_EXECUTE_HANDLER) { }
 }
 const Snapshot& ReadSnapshot()
@@ -2033,8 +2110,9 @@ bool InstallRuntime()
     openHeightmap=reinterpret_cast<TextureFn>(GetProcAddress(engine,"?HeightmapTextureOpen@C3D_TERRAIN@@QEAAXXZ"));
     closeHeightmap=reinterpret_cast<TextureFn>(GetProcAddress(engine,"?HeightmapTextureClose@C3D_TERRAIN@@QEAAXXZ"));
     if (!heightQuery) { host->log("earthworks  native preflight failed: terrain-height export unavailable; planning disabled"); return false; }
-    if (host->exeSize < 0xA54E92 || host->exeSize < LateRva+sizeof(lateBytes)
+    if (host->exeSize <= LeftPressedRva || host->exeSize < LateRva+sizeof(lateBytes)
         || host->exeSize < LoadRva+sizeof(loadBytes)
+        || host->exeSize < NativeSaveRva+sizeof(nativeSaveBytes)
         || host->exeSize < ConstructionAssignRva+sizeof(constructionAssignBytes)
         || host->exeSize < VehicleSlotRva+sizeof(vehicleSlotBytes)) {
         host->log("earthworks  native preflight failed: game image is smaller than required bindings; planning disabled"); return false;
@@ -2049,6 +2127,10 @@ bool InstallRuntime()
     if (std::memcmp(host->exeBase+LoadRva,loadBytes,sizeof(loadBytes)) != 0) {
         host->log("earthworks  native preflight failed: world-load hook mismatch at EXE+0x%llX; planning disabled",
             static_cast<unsigned long long>(LoadRva)); return false;
+    }
+    if (std::memcmp(host->exeBase+NativeSaveRva,nativeSaveBytes,sizeof(nativeSaveBytes)) != 0) {
+        host->log("earthworks  native preflight failed: native-save hook mismatch at EXE+0x%llX; planning disabled",
+            static_cast<unsigned long long>(NativeSaveRva)); return false;
     }
     if (std::memcmp(host->exeBase+ConstructionAssignRva,constructionAssignBytes,sizeof(constructionAssignBytes)) != 0) {
         host->log("earthworks  native preflight failed: construction-assignment hook mismatch at EXE+0x%llX; planning disabled",
@@ -2069,9 +2151,10 @@ bool InstallRuntime()
         reinterpret_cast<void**>(&directInput8Create),"Earthworks DirectInput digit capture"))return false;
     if (!host->installInlineHook(host->exeBase+LateRva,reinterpret_cast<void*>(HookedLate),reinterpret_cast<void**>(&originalLate),lateBytes,sizeof(lateBytes),"Earthworks read-only frame")) return false;
     if (!host->installInlineHook(host->exeBase+LoadRva,reinterpret_cast<void*>(HookedLoad),reinterpret_cast<void**>(&originalLoad),loadBytes,sizeof(loadBytes),"Earthworks world boundary")) return false;
+    if (!host->installInlineHook(host->exeBase+NativeSaveRva,reinterpret_cast<void*>(HookedNativeSave),reinterpret_cast<void**>(&originalNativeSave),nativeSaveBytes,sizeof(nativeSaveBytes),"Earthworks after native save")) return false;
     if (!host->installInlineHook(host->exeBase+ConstructionAssignRva,reinterpret_cast<void*>(HookedConstructionAssign),reinterpret_cast<void**>(&originalConstructionAssign),constructionAssignBytes,sizeof(constructionAssignBytes),"Earthworks office assignment filter")) return false;
     if (!host->installInlineHook(host->exeBase+VehicleSlotRva,reinterpret_cast<void*>(HookedVehicleSlot),reinterpret_cast<void**>(&originalVehicleSlot),vehicleSlotBytes,sizeof(vehicleSlotBytes),"Earthworks vehicle slot filter")) return false;
-    host->log("earthworks  bindings installed: 13 C3D input imports, DirectInput digit filter, frame, world-load, office assignment, and vehicle slot filter");
+    host->log("earthworks  bindings installed: 13 C3D input imports, DirectInput digit filter, frame, world-load, native-save completion, office assignment, and vehicle slot filter");
     BindNativeTerrainEditHook();
     host->log("earthworks  terrain executor bindings %s",raiseLower&&heightQuery&&openHeightmap&&closeHeightmap?"available":"unavailable; projects remain queued");
     return true;

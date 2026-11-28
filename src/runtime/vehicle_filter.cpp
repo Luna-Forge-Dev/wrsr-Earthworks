@@ -1,6 +1,7 @@
 // Stage 4d prototype: classify vehicle types by their native internal names.
 #include <windows.h>
 #include "vehicle_filter.h"
+#include "native_layout.h"
 #include <cctype>
 #include <cstring>
 
@@ -10,7 +11,7 @@ bool ReadableTypeName(const unsigned char* type, char* name, unsigned size, unsi
 {
     if (!type || !name || size < 2 || !category) return false;
     __try {
-        *category = *reinterpret_cast<const unsigned*>(type + 0x294);
+        *category = *reinterpret_cast<const unsigned*>(type + native::VehicleTypeCategoryOffset);
         unsigned length = 0;
         for (; length + 1 < size && length < 64; ++length) {
             const char value = *reinterpret_cast<const char*>(type + 0x200 + length);

@@ -8,7 +8,7 @@ For player setup, start with [the installation guide](docs/PLAYER_INSTALLATION.m
 
 TesmioLoader is the primary loader. Republic Mod Loader (RML) remains an optional fallback. Do not load the plugin through both loaders in the same game session.
 
-TesmioLoader does not install the plugin DLL from Steam Workshop. Double-click `Install-TesmioPlugin.cmd` in the combined package to install and enable the plugin. The PowerShell installer remains available for advanced use. See [Tesmio playtest setup](docs/TESMIO_PLAYTEST.md).
+Earthworks targets game 1.2.0.9 with TesmioLoader v0.4.6. For a local DLL, double-click `Install-TesmioPlugin.cmd` in the package. Check the loader log for the expected version and path. See [Tesmio playtest setup](docs/TESMIO_PLAYTEST.md).
 
 The RML fallback uses `plugins/EarthworksPlanning.rml.json` beside the DLL. RML users must enable the plugin and Workshop content in the RML playlist.
 

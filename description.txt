@@ -1,5 +1,3 @@
-[h1]EARTHWORKS PLANNING[/h1]
-
 Plan and schedule terrain work as editable Sites inside named Projects. Preview terrain changes, set target heights at individual points, and assign Earthworks facilities to provide machine capacity.
 
 [h2]FEATURES[/h2]
@@ -12,20 +10,20 @@ Plan and schedule terrain work as editable Sites inside named Projects. Preview 
 [/list]
 
 [h2]REQUIREMENTS AND INSTALLATION[/h2]
-[b]Game version:[/b] Workers & Resources: Soviet Republic 1.1.1.13
-[b]Recommended plugin host:[/b] TesmioLoader b0.3.7 with Tesmio API 4
+[b]Game version:[/b] Workers & Resources: Soviet Republic 1.2.0.9
+[b]Recommended plugin host:[/b] TesmioLoader v0.4.6 with Tesmio API 4
 
 [olist]
 [*]Subscribe to this Workshop item to install its buildings and mod files.
 [*]Install TesmioLoader if you have not already installed it.
-[*]Open this mod's Workshop folder (steamapps\workshop\content\784150\3839682596) and run the installer [b]Install-TesmioPlugin.cmd[/b]. The installer copies the plugin DLL to the TesmioLoader plugins folder and enables it.
-[*]Start TesmioLoader, then launch the game through it.
+[*]Start TesmioLoader. Its launcher detects Earthworks from the subscribed Workshop item automatically.
+[*]Launch the game through TesmioLoader.
 [/olist]
 
 Republic Mod Loader (RML) is an optional alternative. Its setup has not been verified for this release candidate. Use only one loader for Earthworks in a game session. Do not enable Earthworks in both TesmioLoader and RML.
 
 [h2]USING PROJECTS, FACILITIES, AND SITES[/h2]
-Open the Earthworks panel from the button near the lower-left corner of the screen. Create or select a Project, then create Sites in that Project.
+Click the Earthworks button or press [b]Ctrl + comma[/b] to open the panel. The button starts near the lower-left corner of the screen. Create or select a Project, then create Sites in that Project.
 
 [b]In the building menu, Earthworks facilities are listed with Depots.[/b] Only Earthworks facilities can be assigned to a Project and provide capacity for its Sites. Park bulldozers or excavators at these facilities. Only bulldozers and excavators count toward Earthworks capacity; other vehicles do not.
 

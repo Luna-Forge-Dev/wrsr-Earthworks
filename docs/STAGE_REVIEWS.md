@@ -1,6 +1,8 @@
 **Stage progress and in-game review log**
 
-Updated 14 November 2026. A stage is accepted only when the user confirms the demonstrated result. Technical verification and user acceptance are separate fields.
+Updated 28 November 2026. A stage is accepted when the user confirms the demonstrated result.
+
+The current candidate is `0.16.70-terrain-mismatch-choice`. The next action is the [user-run terrain mismatch review](TERRAIN_MISMATCH_TESTING.md).
 
 On 6 November the user asked to remove the two ribbed door faces at the terminal ends of the Large facility's garage wings. Removed both end-face assemblies (wall, safety strip, door surround, panel, and ribs), leaving the garage ends open while keeping the side walls and canopy structure. Regenerated the Blender scene, OBJ/MTL, and preview. The user must import the updated OBJ in ModelViewer, save a fresh NMF, stage the building, then review both open ends in game; this change is not yet accepted.
 
@@ -926,3 +928,225 @@ The user accepted the facility UI. Facility assignment UI work is accepted for t
 
 - Build `0.16.67-panel-shortcut` opens or expands the Earthworks panel when the player presses Ctrl+comma in a loaded republic.
 - The player and Developer UI builds passed the x64 and Tesmio export checks. The [launcher checklist](LAUNCHER_TESTING.md) includes the pending in-game key checks.
+
+### Exit snapshot log — 24 November 2026
+
+- The TesmioLoader log for `0.16.67-panel-shortcut` records a successful Earthworks companion save at 19:33:26. The game then reports write errors under `media_soviet/saved_last` before the Earthworks warning at 19:33:28.
+- Build `0.16.68-exit-save-log` reports that Earthworks skipped the game's `saved_last` exit snapshot. A failed companion write still logs a failure. The message makes no claim about the native save result.
+- The player and Developer UI DLLs passed the x64 and Tesmio export checks. The player DLL is in `build/0.16.68-exit-save-log/player/bin`. SHA-256: `8DABFF3118275ABE49D3EDA4445411D0FD3B2196FF9DD1709225FFFD269FA8DC`.
+- In-game review is pending. On supported Steam build `24922914`, use TesmioLoader and a disposable republic. Save manually and check for the terrain fingerprint success message. Quit from the loaded republic and check for the `saved_last` skip message. A read-only check found that the currently installed Steam build `26869140` fails the existing frame hook signature check.
+
+### WRSR 1.2.0.9 and TesmioLoader v0.4.6 — 28 November 2026
+
+- The existing loader log shows that TesmioLoader v0.4.6 initialized Earthworks 0.16.67 through API 4 from Workshop item `3839682596`. The old frame signature failed on game 1.2.0.9.
+- Build `0.16.69-wrsr-1.2.0.9` updates the native bindings for Steam build `26953348`. The pinned build SDK still uses API 4. The build targets the 1.2.0.9 native layout.
+- Both x64 DLLs built and exported all three Tesmio entry points. Read-only checks matched six native hook prologues, 30 cursor draw signatures, 20 named import slots, and five terrain exports against the installed binaries. The installer passed a copy and enable check in a workspace fixture.
+- The synthetic workforce check passed in both builds. The geometry check fails on its flat-fill fixture with the same result in the previous 0.16.68 build.
+- The player DLL is in `build/0.16.69-wrsr-1.2.0.9/tesmio/plugins`. SHA-256 is `EA9ACD7A68E3695BB1136B4BF26CE03A5B18DFCE00A7B86CB12CE3BF2BAD4AA8`.
+- In-game review is pending. Use the [compatibility checklist](COMPATIBILITY_TESTING.md). RML compatibility on the new game version is unverified.
+- Staged a separate Tesmio test runtime for `Launch-Game.ps1`. The launcher's `--find` check detected game 1.2.0.9, loader 0.4.6, and the local Earthworks DLL. It returned 0 and reported `target loader version unknown` for the plugin. The check did not start the game.
+- The user's test log shows that the updated DLL loaded, all 30 cursor draw signatures matched, and one newly created Site started terrain work. The log does not show a manual save and reload of that Site.
+- On two later loads, the log reports a missing companion and a terrain fingerprint mismatch. Read-only inspection found one intact schema 13 companion that contains one Project and one Site. The native save's terrain file is newer than the companion, and no local save terrain file matches its recorded fingerprint. The load refused the companion under D34. Compatibility acceptance is pending.
+- The user confirmed they continued playing the save with Earthworks inactive and made many manual terrain changes. This explains the different terrain fingerprints. The mismatch shows that the existing restore check worked. The manual save and reload check with the new DLL is still pending.
+
+### Terrain mismatch choice — 28 November 2026
+
+- Build `0.16.70-terrain-mismatch-choice` adds the two choices in D168. **Load Sites** restores the saved state and pauses active Sites for review. **Discard Earthworks data** removes the companion from the save that opened the dialog. Save writes wait for the choice.
+- Both x64 builds and Tesmio export checks passed. A workspace fixture passed matching load, mismatch decode, changed-file protection, corrupt-data refusal, discard, and retry. Launcher discovery detected game 1.2.0.9 and TesmioLoader v0.4.6.
+- Rebuilt both DLLs with the user's revised dialog text and button labels. The staged player DLL is at `build/0.16.70-terrain-mismatch-choice/tesmio-test/plugins/EarthworksPlanning.dll`. SHA-256 is `1C16B39C543A1AB21C6317B5B72792CE6B86B4D00D0E12EB1CB53B4E518C54F4`.
+- In-game review is pending. Use the [terrain mismatch checklist](TERRAIN_MISMATCH_TESTING.md) for a disposable save and review both choices.
+
+### Site point height field refresh — 28 November 2026
+
+- **Change:** The Site editor now reloads the Height field when the selected point changes. Shift-selecting points keeps the most recently selected point as the displayed height source.
+- **Build:** `0.16.71-site-height-refresh`. The player x64 DLL and all three Tesmio entry points built successfully. DLL SHA-256: `6051BC5FF1FB16A9912DE895079EA6D804096302A23489EB75A0D2EB8B341BAA`. The DLL is staged in the isolated Tesmio runtime at `build/0.16.70-terrain-mismatch-choice/tesmio-test/plugins/EarthworksPlanning.dll`.
+- **Review status:** Build passed. No tests or game checks were run by the agent. User review is pending.
+- **Player check:** On a disposable save, open an editable Site with different heights on at least three points. Select each point in turn and confirm **Height (m)** immediately shows that point's saved target. Then Shift-select two points in sequence; confirm the field shows the height of the point selected last. Change selection again and confirm the field follows the new last-selected point without reopening the editor. Enter a new height and confirm the selected point or points update as usual.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.70-terrain-mismatch-choice\tesmio-test"`
+- **Next action:** Record each user-run check as passed, failed, or pending after the user reports the result. Do not perform gameplay verification on the user's behalf.
+
+### Site editor sample button width — 28 November 2026
+
+- **Change:** Increased the **Sample selected** button width from 104 px to 128 px so its full label fits.
+- **Build:** `0.16.72-sample-selected-button`. The player x64 DLL and all three Tesmio entry points built successfully. The DLL is `build/windows-x64/bin/EarthworksPlanning.dll`.
+- **Review status:** Build passed. No game or in-game checks were run by the agent. User review is pending.
+- **Player check:** Launch a disposable save and open a Site editor with at least one selected point. Confirm the button reads **Sample selected** in full, stays within the row, and clicking it still starts target-height sampling. Click a ground point and confirm the selected target height updates while terrain remains unchanged.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.70-terrain-mismatch-choice\tesmio-test"`
+- **Next action:** Record the user's visual and functional result as passed, failed, or pending after they report it. Do not perform gameplay verification on the user's behalf.
+
+### Site point selection panel — 28 November 2026
+
+- **Change:** Replaced the point dropdown with a visible, scrollable point list. Added **All**, **None**, and **Invert** controls above it. The list scrolls independently; height controls remain outside it. Single-click and Shift-click selection keep their existing behavior. Selection controls update the same point mask used by height editing.
+- **Build:** `0.16.73-site-point-selection`. `scripts/Build.ps1` built the player x64 DLL and verified all three Tesmio entry points. `git diff --check` passed with existing LF-to-CRLF notices. DLL SHA-256: `08D097BFB67998AE3EAAB1B7DED97293CD1AF9EA197B24D672EE63ECB90D0F1A`.
+- **Player review:** Pending. The agent did not run automated tests or launch the game.
+- **Checklist:** Use a disposable save and open a Site with several points. Confirm the point list appears directly in the panel. Check **All**, **None**, and **Invert**. With a Site containing more points than the visible list area, scroll the rows and confirm the three selection buttons and height controls remain in place. Select points by clicking rows and with Shift-click; confirm both methods update the map handles. Enter or adjust a height with multiple points selected and confirm the existing behavior applies to the selection. Choose **None** and confirm height editing is disabled. Confirm the terrain remains unchanged during these checks.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.73-site-point-selection\tesmio-test"`
+- **Next action:** Record each check as passed, failed, or pending after the user reports the result. Do not perform gameplay verification on the user's behalf.
+
+### Site panel point hover highlight — 28 November 2026
+
+- **Change:** Hovering a point row now enlarges and brightens its matching point marker on the map. The highlight clears when the pointer leaves the point list. Hovering does not change selection or Site data.
+- **Build:** `0.16.74-site-point-hover-highlight`. The player x64 DLL built and all three Tesmio entry points verified. `git diff --check` passed with existing LF-to-CRLF notices. DLL SHA-256: `97A93CE92DE462F08D284E3EDEB008401CC75C104438937F90AA6FDD5E1414EB`.
+- **Player review:** Pending. The agent did not run automated tests or launch the game.
+- **Checklist:** On a disposable save, open a Site editor and move the pointer over each point row. Confirm the matching map point becomes larger and brighter, including for a point that is not selected. Move the pointer outside the point rows and confirm the hover highlight clears. Confirm hovering does not change which points are selected or alter Site geometry/heights. The scrollable list and its selection buttons should still work.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.74-site-point-hover-highlight\tesmio-test"`
+- **Next action:** Record each user-run check as passed, failed, or pending after the user reports the result. Do not perform gameplay verification on the user's behalf.
+
+### Site point row checkboxes and target heights — 28 November 2026
+
+- **Change:** Replaced `[x]` / `[ ]` text in the point list with actual clickable checkboxes. Added each point's target height in a right-aligned column. Checkboxes toggle membership directly; clicking the point label selects one point or uses Shift to toggle it into the current selection. Coordinates remain beside the point name.
+- **Build:** `0.16.75-site-point-list-columns`. The player x64 DLL built and all three Tesmio entry points verified. `git diff --check` passed with existing LF-to-CRLF notices. DLL SHA-256: `FE814D15E272FFEC6176E6D9D6253B7FB5ECD50FE03B83DC6A416C7BE55D044C`.
+- **Player review:** Pending. The agent did not run automated tests or launch the game.
+- **Checklist:** On a disposable save, open a Site with different target heights. Confirm each row has an actual checkbox, coordinates, and the matching target height aligned at the right. Click a checkbox and confirm it toggles selection without changing other selected points. Click a point name normally and with Shift to confirm the existing selection behavior. Confirm the map hover highlight still follows the hovered row and the list scrolls while the controls remain visible. Site terrain must remain unchanged.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.75-site-point-list-columns\tesmio-test"`
+- **Next action:** Record each user-run check as passed, failed, or pending after the user reports the result. Do not perform gameplay verification on the user's behalf.
+
+### Site point list wheel capture — 28 November 2026
+
+- **Change:** Added the point-list rectangle to the overlay's wheel-capture check. Mouse-wheel messages over the list are swallowed by the overlay, and the existing input hook suppresses the matching game camera-axis input during the wheel event.
+- **Build:** `0.16.76-site-point-list-wheel-capture`. The player x64 DLL built and all three Tesmio entry points verified. `git diff --check` passed with existing LF-to-CRLF notices. DLL SHA-256: `7F7B270D4945EFE07148656C54F8D34AAA3151D3C06A6C683712ECC4E43F1694`.
+- **Player review:** Pending. The agent did not run automated tests or launch the game.
+- **Checklist:** On a disposable save, open a Site with more points than the visible list. Place the pointer over the point rows and scroll up and down. Confirm the list moves and the game camera does not zoom. Repeat with the pointer over the scrollbar. Move the pointer outside the list and confirm ordinary game zoom works again.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.76-site-point-list-wheel-capture\tesmio-test"`
+- **Next action:** Record each user-run check as passed, failed, or pending after the user reports the result. Do not perform gameplay verification on the user's behalf.
+
+### Site editor outer scrollbar removal — 28 November 2026
+
+- **Change:** Increased the Site editor's normal height budget for the added point controls, constrained the window to available screen height, and reduced the point-list viewport when the screen is short. Disabled scrolling on the Site editor window itself; the point list remains its own scrollable region.
+- **Build:** `0.16.77-fixed-site-editor-height`. The player x64 DLL built and all three Tesmio entry points verified. `git diff --check` passed with existing LF-to-CRLF notices. DLL SHA-256: `8D9B9594BC34A3E0FB5E2E2F0A9E807EBC3371C4E5E1CF6E5FEBE0F7A7A8070A`.
+- **Player review:** Pending. The agent did not run automated tests or launch the game.
+- **Checklist:** On a disposable save, create a polygon Site and add points until the Site panel shows at least 12 / 32 points. Confirm the Site editor itself has no scrollbar and does not move when scrolling over its body. Confirm only the point list scrolls, while **All**, **None**, **Invert**, height controls, **Finish shape**, and save/discard actions remain visible and usable. Repeat at a lower game resolution if available; the point list may show fewer rows, but the editor must remain non-scrollable and its controls accessible.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.77-fixed-site-editor-height\tesmio-test"`
+- **Next action:** Record each user-run check as passed, failed, or pending after the user reports the result. Do not perform gameplay verification on the user's behalf.
+
+### Four-row point list from open — 28 November 2026
+
+- **Change:** Set the point-list viewport to start at four rows, even when the Site has fewer than four points. It can grow to six rows as points are added, then scrolls. The existing screen-space adjustment can reduce its size only when needed to keep the full Site editor usable.
+- **Build:** `0.16.78-four-row-point-list`. The player x64 DLL built and all three Tesmio entry points verified. `git diff --check` passed with existing LF-to-CRLF notices. DLL SHA-256: `8B72C74FF6308A679ABD56F6AC07B8A12DE5DD9685BC5D86AA1DFD84DE2D85FE`.
+- **Player review:** Pending. The agent did not run automated tests or launch the game.
+- **Checklist:** On a disposable save, start a new Site and confirm the point list is already four rows high before adding points. Add points one at a time and confirm the viewport stays at four rows, grows to six, then scrolls internally. Confirm the Site editor itself does not scroll.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.78-four-row-point-list\tesmio-test"`
+- **Next action:** Record each user-run check as passed, failed, or pending after the user reports the result. Do not perform gameplay verification on the user's behalf.
+
+### Stable Site editor height through shape completion — 28 November 2026
+
+- **Change:** Draft Site editors now reserve a fixed height for the validation-message area, so clearing the incomplete-shape message does not resize the panel when the player finishes the shape. The editor position is clamped to the available screen on every frame so the bottom controls remain on-screen.
+- **Build:** `0.16.79-stable-site-editor-height`. The player x64 DLL built and all three Tesmio entry points verified. `git diff --check` passed with existing LF-to-CRLF notices. DLL SHA-256: `61A09F986996D3BF2501CDBD9A2BEB7995E424016A6DBB450A7E4249FE57380C`.
+- **Player review:** Pending. The agent did not run automated tests or launch the game.
+- **Checklist:** On a disposable save, create a draft Site and note the editor's total height and bottom buttons. Finish the shape. Confirm the editor stays the same height, remains in the same position unless it needs to move to fit the screen, and shows the full **Save Site** and **Discard draft** buttons. Confirm the validation message clears without moving or clipping the bottom controls.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.79-stable-site-editor-height\tesmio-test"`
+- **Next action:** Record each user-run check as passed, failed, or pending after the user reports the result. Do not perform gameplay verification on the user's behalf.
+
+### Four complete point rows — 28 November 2026
+
+- **Change:** Sized the Site point-list viewport from the checkbox row height and the child panel's vertical padding. It now keeps a fixed four-row view from the start; extra points scroll within the list. This replaces D174's grow-to-six proposal.
+- **Build:** `0.16.80-four-visible-site-points`. The player x64 DLL built and all three Tesmio entry points verified. `git diff --check` passed with existing LF-to-CRLF notices. DLL SHA-256: `B4AFCC97CC8D72490D8AA4A71D636EF740F9CBB45DAC727010C213E9870556DB`.
+- **Player review:** Pending. The agent did not run automated tests or launch the game.
+- **Checklist:** On a disposable save, open a new Site before placing points and confirm the point list has room for four complete rows. Add points and confirm the viewport stays the same size, shows four complete rows, and scrolls internally when more than four points exist. Confirm the outer editor remains non-scrollable and the bottom buttons remain visible.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.80-four-visible-site-points\tesmio-test"`
+- **Next action:** Record each user-run check as passed, failed, or pending after the user reports the result. Do not perform gameplay verification on the user's behalf.
+
+### Single selected point-row highlight — 28 November 2026
+
+- **Change:** Removed the selected/hovered fill from the point-name selectable. The table row retains its single selection background, with no darker second overlay in the name cell.
+- **Build:** `0.16.81-single-point-row-highlight`. The player x64 DLL built and all three Tesmio entry points verified. `git diff --check` passed with existing LF-to-CRLF notices. DLL SHA-256: `4FDF8640C42DDF4A5F3F0A90D59B55EE0618EA945D50A7A332B8DCB441DFF320`.
+- **Player review:** Pending. The agent did not run automated tests or launch the game.
+- **Checklist:** In a disposable save, select point rows. Confirm each selected row shows one consistent brown highlight across the checkbox, point label, and height. Confirm there is no darker second fill behind the point label. Confirm selecting and scrolling still work.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.81-single-point-row-highlight\tesmio-test"`
+- **Next action:** Record each user-run check as passed, failed, or pending after the user reports the result. Do not perform gameplay verification on the user's behalf.
+
+### Map point hover highlight — 28 November 2026
+
+- **Change:** The point under the mouse on the map now uses the same enlarged, bright marker as a hovered point-list row. The list hover takes priority. Hover feedback is limited to visible Site point handles and is suppressed over Earthworks panels and native game UI.
+- **Build:** `0.16.82-map-point-hover-highlight`. The player x64 DLL built and all three Tesmio entry points verified. `git diff --check` passed with existing LF-to-CRLF notices. DLL SHA-256: `185224968A2AE0A5C23FC7AC9C3423FC2D56712703BE51194D294EAA1F2292A4`.
+- **Player review:** Pending. The agent did not run automated tests or launch the game.
+- **Checklist:** On a disposable save, open a Site with several points. Move the mouse near each point on the map and confirm the matching point marker enlarges and brightens before clicking. Confirm the highlight clears when the mouse leaves the point. Hover a list row and confirm it still highlights that point. Confirm hover alone does not select or move points, and that map selection still works as before.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.82-map-point-hover-highlight\tesmio-test"`
+- **Next action:** Record each user-run check as passed, failed, or pending after the user reports the result. Do not perform gameplay verification on the user's behalf.
+
+### Edge insertion preview spacing — 28 November 2026
+
+- **Change:** The edge hover preview and click target now stay at least 15 m from each endpoint, up from 5 m. This applies to the interactive edge insertion preview; the general 5 m Site geometry validation rule is unchanged.
+- **Build:** `0.16.83-edge-insert-spacing`. The player x64 DLL built and all three Tesmio entry points verified. `git diff --check` passed with existing LF-to-CRLF notices. DLL SHA-256: `21EAA0D9EA38EEACFEE91F3DD39A400F05AB90C313AEBA0102D9695C780B0F3A`.
+- **Player review:** Pending. The agent did not run automated tests or launch the game.
+- **Checklist:** On a disposable save, open a polygon Site editor. Hover near both ends of an edge and confirm the **+** preview does not appear within 15 m of either endpoint. Move the cursor farther toward the edge center and confirm the **+** appears at least 15 m from both endpoints. Click it and confirm a point is inserted at the preview location. The normal Site point spacing validation remains 5 m.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.83-edge-insert-spacing\tesmio-test"`
+- **Next action:** Record each user-run check as passed, failed, or pending after the user reports the result. Do not perform gameplay verification on the user's behalf.
+
+### Live Site point drag cursor capture — 28 November 2026
+
+- **Reported issue:** A point drag sometimes left the Site wireframe unchanged until mouse release.
+- **Change:** A point handle under the pointer normally sets `mouseCapture`, which suppresses the relative input used by the game's terrain cursor. During an active point drag, the overlay now leaves that relative input available so the game cursor and live terrain preview can keep updating. The drag itself remains captured for point editing.
+- **Build:** `0.16.84-live-point-drag-cursor`. The player x64 DLL built and all three Tesmio entry points verified. `git diff --check` passed with existing LF-to-CRLF notices. DLL SHA-256: `151A103581EF2A0C0275EAEDB4C7091528584BF4B423CA776AD1A39109ABB433`.
+- **Player review:** Pending. The agent did not run automated tests or launch the game.
+- **Checklist:** On a disposable save, open an editable Site and drag an already-selected point slowly across the map. Confirm its handle and wireframe follow continuously before release, including while passing near another point handle. Repeat with a newly selected point by holding past the existing 250 ms debounce before dragging. Release and confirm the final point stays at the previewed location. Confirm a short click still only selects a point and does not move it.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.84-live-point-drag-cursor\tesmio-test"`
+- **Next action:** Record each user-run check as passed, failed, or pending after the user reports the result. Do not perform gameplay verification on the user's behalf.
+
+### Match point click and hover hit areas — 28 November 2026
+
+- **Change:** Map point hover and click now use the same nearest-handle test in display coordinates. This avoids a mismatch between the UI-scaled highlight area and the raw client coordinates used by clicks.
+- **Build:** `0.16.85-point-hover-click-match`. The player x64 DLL built and all three Tesmio entry points verified. `git diff --check` passed with existing LF-to-CRLF notices. DLL SHA-256: `1CCB3E46BCFA3AF243E69C59DEA9641F20B0E34AE754B26EFBB4BF81BE462106`.
+- **Player review:** Pending. The agent did not run automated tests or launch the game.
+- **Checklist:** On a disposable save, hover just inside the visible point highlight range without placing the cursor on the point center. Click once. Confirm the matching point becomes selected and the Site does not add an edge point or place a new point. Repeat on an unselected point and confirm it selects; test both the point name and map handle selection flows as appropriate.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.85-point-hover-click-match\tesmio-test"`
+- **Next action:** Record each user-run check as passed, failed, or pending after the user reports the result. Do not perform gameplay verification on the user's behalf.
+
+### Keep Site editor open during point-handle interaction — 28 November 2026
+
+- **Reported behavior:** When a point was clicked just outside the Site footprint, the Site editor panel disappeared during the drag and returned on release. That also hid the live wireframe preview.
+- **Cause and change:** The click-away rule closed the editor when the map cursor was outside the Site, even when the click had hit a point handle. Click-away now ignores clicks on point handles and handled edge insertions, so the editor stays open during the drag.
+- **Build:** `0.16.86-point-drag-editor-retention`. The player x64 DLL built and all three Tesmio entry points verified. `git diff --check` passed with existing LF-to-CRLF notices. DLL SHA-256: `51CDE94BF21A85CADBC0852D6746069704237DB4E73C08D5A2111968CBC5E4EE`.
+- **Player review:** Pending. The agent did not run automated tests or launch the game.
+- **Checklist:** On a disposable save, open an existing editable Site. Click and drag a point from just outside the Site's polygon but within the point handle's hit area. Confirm the Site panel stays open from mouse-down through release and the wireframe follows the point before release. Confirm the final point position remains after release. Then click farther away, outside the Site and all handles; confirm the editor still closes as before.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.86-point-drag-editor-retention\tesmio-test"`
+- **Next action:** Record each user-run check as passed, failed, or pending after the user reports the result. Do not perform gameplay verification on the user's behalf.
+
+### Delay facility assignment restoration after load — 28 November 2026
+
+- **Cause from the latest game log:** At 05:19:31, one facility was not yet available during identity reconciliation. The post-load warning appeared, then the facility was found less than one second later. This points to the load scan running before the game's facility list had settled.
+- **Change:** Defer the first saved-facility identity reconciliation until three seconds after the world becomes ready. Do not run the Site scheduler until this first reconciliation completes. Continue later identity scans at the existing one-second interval.
+- **Decision:** D182 records the three-second settle period and scheduler hold.
+- **Build:** `0.16.87-delayed-facility-identity`. The player x64 DLL built and all three Tesmio entry points verified. DLL SHA-256: `D4B915D2BE9ADC66D3542F6464148A06991604ED1F3668C338F8EB111A0F5578`.
+- **Player review:** Pending. The agent did not launch or test the game.
+- **Checklist:** Use a disposable save with a named Project assigned to at least one Earthworks facility. Save and reload it. Confirm saved facilities reconnect after the world settles, and a transient unresolved-assignment warning does not appear when the facility becomes available during the three-second wait. Confirm running Sites do not pause during this wait. If a facility is still genuinely missing after the wait, confirm the unresolved-assignment warning still appears and offers the existing cleanup choice. Inspect `tesmioloader.log`: the initial restored-link or post-load warning entry should occur no earlier than three seconds after the `world ready` entry.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.87-delayed-facility-identity\tesmio-test"`
+- **Next action:** Record each user-run check as passed, failed, or pending after the user reports the result. Do not perform gameplay verification on the user's behalf.
+
+### Lock Finished Site point movement — 28 November 2026
+
+- **Change:** Map handles on a Finished Site can still be selected, but they no longer start point drags or show a temporary move preview. The drag path also stops if the Site becomes Finished while the pointer is held. Restarted Sites use the existing point-editing behavior.
+- **Build:** `0.16.88-finished-site-points-locked`. The player x64 DLL built and all three Tesmio entry points verified. `git diff --check` passed with existing LF-to-CRLF notices. DLL SHA-256: `5BAF4001E0C7A060A5150F67B292D3B410D7199AAA8562904F90618375D018B4`.
+- **Player review:** Pending. The agent did not run automated tests or launch the game.
+- **Checklist:** On a disposable save, open a Finished Site and try to drag a map point. Confirm it cannot move and the wireframe does not show a temporary moved point. Confirm the point can still be selected. Restart the Site, pause it if needed, and confirm point dragging is available again. Confirm a non-Finished editable Site remains draggable.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.88-finished-site-points-locked\tesmio-test"`
+- **Next action:** Record each user-run check as passed, failed, or pending after the user reports the result. Do not perform gameplay verification on the user's behalf.
+
+### Restart Finished Site as Paused — 28 November 2026
+
+- **Change:** Restart still samples current terrain and resets progress, but the Site now enters Paused. It does not begin work until the player uses **Resume**. A restart also stays Paused when the sampled terrain already matches its target, so the player can edit the Site first.
+- **Build:** `0.16.89-restart-site-paused`. The player x64 DLL built and all three Tesmio entry points verified. `git diff --check` passed with existing LF-to-CRLF notices. DLL SHA-256: `C6355AB2757E0577F945ADE2FD49E26FEF25C949FB7B07D2ACEF7209D25BC426`.
+- **Player review:** Pending. The agent did not run automated tests or launch the game.
+- **Checklist:** On a disposable save, open a Finished Site with an assigned facility and choose **Restart**. Confirm it enters **Paused**, its progress resets, and terrain does not change while simulation time advances. Confirm you can edit a point; the existing terrain review requirement should apply after that edit. Test a Site already at its target as well: it should still enter Paused. Resume a restarted Site only when ready and confirm work begins.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.89-restart-site-paused\tesmio-test"`
+- **Next action:** Record each user-run check as passed, failed, or pending after the user reports the result. Do not perform gameplay verification on the user's behalf.
+
+### Save Earthworks data after the native save returns — 28 November 2026
+
+- **Reported issue:** Autosaves updated native save slots but did not save or restore Projects and Sites.
+- **Evidence:** The installed 1.2.0.9 log records native writes to `autosave1`, `autosave2`, and later slots with no Earthworks companion-save messages; read-only slot inspection found the native terrain files but no `earthworks.dat` companions. Static disassembly of the installed Steam build `26953348` shows the autosave path at EXE+0x333C3B calling the shared native save routine at EXE+0x450F50. That routine reads the save path at `world+0xA20` and returns after its serialization path. The previous frame polling could miss the short-lived save trigger.
+- **Change:** Hook the shared native save routine with an exact build-specific prologue check. Write Earthworks data after the original native save returns, using the existing atomic companion writer and terrain fingerprint. Manual saves, Save As, and autosaves now share this completion boundary. Preserve the `saved_last` skip and mismatch-choice hold. Remove the frame-polled trigger path.
+- **Static binding evidence:** Disassembly of the installed `SOVIET64.exe` for Steam build `26953348` shows the autosave scheduler calling EXE+0x450F50. Its 19-byte entry signature matches the hook preflight. The save routine reads its slot string at `world+0xA20`; the existing bounded path parser accepts the observed `save\autosaveN` form. This is static executable evidence, not in-game confirmation.
+- **Build:** `0.16.90-autosave-native-save-hook`. The player x64 DLL built and exports `TsmPluginApiVersion`, `TsmPluginInit`, and `TsmPluginStart`. SHA-256: `51833DD6F03F777D3C6C2EEFE83AEF33A255A372078EC3B4D9C5FD9788E15E77`. `git diff --check` passed. No automated or in-game tests were run by the agent.
+- **Player checklist:** Use the detailed [autosave persistence check](AUTOSAVE_TESTING.md) on a disposable republic. It covers manual save, autosave, autosave reload, Save As, and exit-snapshot handling.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.90-autosave-native-save-hook\tesmio-test"`
+- **Player review:** Pending. Record the manual save, autosave, Save As, and autosave reload checks separately as passed, failed, or pending from the user's report and log.
+
+### Point-list row hover background — 28 November 2026
+
+- **Change:** Added a warm brown hover background across the full point row, including the checkbox and target-height columns. The selected row keeps one row-wide fill; hovering changes that fill to the hover color instead of adding a second overlay.
+- **Build:** `0.16.91-point-row-hover-background`. The player x64 DLL built and all three Tesmio entry points verified. `git diff --check` passed with existing LF-to-CRLF notices. DLL SHA-256: `DD89C21359E5B54A4329F48E7C7136C405C3C2A17D320FDC3134B97A5C88DA6E`.
+- **Player review:** Pending. The agent did not run automated tests or launch the game.
+- **Checklist:** In a disposable save, hover an unselected point row and confirm the checkbox, point name, and height share one warm background. Hover a selected row and confirm the hover state changes that same row background without creating a darker second overlay. Move the pointer out and confirm selected rows return to the selected color while unselected rows clear.
+- **Launch command:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\dev\earthworks-mod\Launch-Game.ps1" -GameDirectory "D:\SteamLibrary\steamapps\common\SovietRepublic" -RuntimeDirectory "D:\dev\earthworks-mod\build\0.16.91-point-row-hover-background\tesmio-test"`
+- **Next action:** Record each user-run check as passed, failed, or pending after the user reports the result. Do not perform gameplay verification on the user's behalf.

@@ -36,7 +36,7 @@ The first sandbox-restricted compiler probe stalled; a normal build outside that
 
 The isolated runtime is `tools/runtime/rml`, beneath this project. Staging copies the diagnostic DLL, PDB and optional RML metadata into `rml/plugins`. A separate `Earthworks Development` playlist selects the diagnostic plugin and excludes Workshop and other Development payloads. The preset enables Detailed Diagnostic Logging. The subscribed RML installation and its configuration are untouched. Staging refreshes this project-local test preset on each launch-script invocation.
 
-Both original game binary hashes still match `game-baseline.json`: Steam build 23935965, SOVIET64.exe PE timestamp 0x6A3EB6AD and C3DDLL64.dll timestamp 0x6A3E75BC. Original game executables, content and saves have not been replaced.
+The original checks used Steam build 23935965, SOVIET64.exe PE timestamp 0x6A3EB6AD and C3DDLL64.dll timestamp 0x6A3E75BC. The current target is recorded in [game-baseline.json](game-baseline.json).
 
 The setup does not install a global DLL hook, startup service or automatic launcher replacement. `launch-diagnostics.cmd` explicitly opens the staged upstream launcher when run by the user.
 

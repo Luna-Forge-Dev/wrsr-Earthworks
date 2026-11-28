@@ -65,9 +65,12 @@ extern "C" __declspec(dllexport) int TsmPluginStart(void)
 #if defined(EARTHWORKS_TRACE_FAULT)
     AddVectoredExceptionHandler(0,TraceFault);
 #endif
-    if (ew::InstallRuntime()) ew::StartOverlay();
+    if (ew::InstallRuntime()) {
+        ew::StartOverlay();
+    } else {
+        g_host->log("earthworks  native runtime unavailable; overlay disabled");
+    }
     // A failed partial installation must remain resident: the host owns the
     // trampolines and cannot safely unload a DLL containing active detours.
-    g_host->log("earthworks  startup complete; asset-identified Earthworks facility filters and Stage 7 dry-run active; Stage 3 edits require isolated S03 and explicit test buttons");
     return 0;
 }

@@ -10,29 +10,31 @@
 
 namespace ew {
 namespace {
-constexpr size_t SaveNameOffset = 0x9F8;
-constexpr size_t SaveTriggerOffset = 0x14D35;
+constexpr size_t SaveNameOffset = 0xA20;
 constexpr size_t SaveNameBytes = 120;
 constexpr size_t MaxStateBytes = 400 * 1024;
 
-bool SaveName(void* world, char* out, size_t capacity)
+bool ReadSavePath(void* world, char (&path)[SaveNameBytes])
 {
-    if (!world || !out || capacity < 2) return false;
-    char raw[SaveNameBytes]{};
-    __try { std::memcpy(raw, static_cast<unsigned char*>(world) + SaveNameOffset, sizeof(raw)); }
+    if (!world) return false;
+    __try { std::memcpy(path, static_cast<unsigned char*>(world) + SaveNameOffset, sizeof(path)); }
     __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
-    raw[sizeof(raw)-1]=0;
-    if (std::strncmp(raw,"save/",5)!=0 && std::strncmp(raw,"save\\",5)!=0) return false;
-    const char* name=raw+5;
-    const size_t length=std::strlen(name);
-    if (!length || length+1>capacity || std::strcmp(name,".")==0 || std::strcmp(name,"..")==0) return false;
-    for (size_t i=0;i<length;++i) {
-        const unsigned char c=static_cast<unsigned char>(name[i]);
+    path[sizeof(path)-1]=0;
+    return true;
+}
+
+const char* SaveSlotName(const char* path)
+{
+    if (std::strncmp(path,"save/",5)!=0 && std::strncmp(path,"save\\",5)!=0) return nullptr;
+    const char* name=path+5;
+    if (!*name || std::strcmp(name,".")==0 || std::strcmp(name,"..")==0) return nullptr;
+    for (const char* character=name;*character;++character) {
+        const unsigned char c=static_cast<unsigned char>(*character);
         const bool alpha=(c>='A'&&c<='Z')||(c>='a'&&c<='z');
         const bool digit=c>='0'&&c<='9';
-        if (!(alpha || digit || c==' ' || c=='-' || c=='_' || c=='(' || c==')' || c=='.')) return false;
+        if (!(alpha || digit || c==' ' || c=='-' || c=='_' || c=='(' || c==')' || c=='.')) return nullptr;
     }
-    std::memcpy(out,name,length+1); return true;
+    return name;
 }
 
 bool Paths(const TsmHost* host, const char* name, char* dir, size_t dirSize, char* state, size_t stateSize, char* height, size_t heightSize)
@@ -79,12 +81,10 @@ bool HashFile(const char* path, std::array<uint8_t,32>* digest)
     CloseHandle(file); return ok;
 }
 
-bool ReadStateFile(const char* path, std::vector<uint8_t>* bytes)
+bool ReadStateBytes(HANDLE file, std::vector<uint8_t>* bytes)
 {
-    HANDLE file=CreateFileA(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
-    if (file==INVALID_HANDLE_VALUE) return false;
     LARGE_INTEGER size{};
-    if (!GetFileSizeEx(file,&size) || size.QuadPart<0 || size.QuadPart>static_cast<LONGLONG>(MaxStateBytes)) { CloseHandle(file); return false; }
+    if (!GetFileSizeEx(file,&size) || size.QuadPart<0 || size.QuadPart>static_cast<LONGLONG>(MaxStateBytes)) return false;
     bytes->resize(static_cast<size_t>(size.QuadPart));
     size_t offset=0; bool ok=true;
     while (offset<bytes->size()) {
@@ -92,7 +92,16 @@ bool ReadStateFile(const char* path, std::vector<uint8_t>* bytes)
         if (!ReadFile(file,bytes->data()+offset,ask,&read,nullptr) || !read) { ok=false; break; }
         offset+=read;
     }
-    CloseHandle(file); return ok;
+    return ok;
+}
+
+bool ReadStateFile(const char* path, std::vector<uint8_t>* bytes)
+{
+    HANDLE file=CreateFileA(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if (file==INVALID_HANDLE_VALUE) return false;
+    const bool ok=ReadStateBytes(file,bytes);
+    CloseHandle(file);
+    return ok;
 }
 
 bool WriteStateFile(const char* path, const std::vector<uint8_t>& bytes)
@@ -115,34 +124,50 @@ bool WriteStateFile(const char* path, const std::vector<uint8_t>& bytes)
 }
 }
 
-bool SaveIsActive(void* world) noexcept
+StateSaveResult SaveDurableState(const TsmHost* host, void* world, const DurableState& source)
 {
-    if (!world) return false;
-    __try { return *(static_cast<volatile unsigned char*>(world)+SaveTriggerOffset)!=0; }
-    __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
-}
-
-bool SaveDurableState(const TsmHost* host, void* world, const DurableState& source)
-{
-    char name[SaveNameBytes]{},dir[MAX_PATH]{},statePath[MAX_PATH]{},heightPath[MAX_PATH]{};
-    if (!SaveName(world,name,sizeof(name)) || !Paths(host,name,dir,sizeof(dir),statePath,sizeof(statePath),heightPath,sizeof(heightPath))) return false;
+    char path[SaveNameBytes]{},dir[MAX_PATH]{},statePath[MAX_PATH]{},heightPath[MAX_PATH]{};
+    if (!ReadSavePath(world,path)) return StateSaveResult::Failed;
+    if (std::strcmp(path,"saved_last")==0) return StateSaveResult::SkippedExitSnapshot;
+    if (!Paths(host,SaveSlotName(path),dir,sizeof(dir),statePath,sizeof(statePath),heightPath,sizeof(heightPath))) return StateSaveResult::Failed;
     DurableState snapshot=source;
-    if (!HashFile(heightPath,&snapshot.terrainFingerprint)) return false;
+    if (!HashFile(heightPath,&snapshot.terrainFingerprint)) return StateSaveResult::Failed;
     std::vector<uint8_t> bytes;
-    if (!EncodeState(snapshot,&bytes) || bytes.size()>MaxStateBytes) return false;
-    return WriteStateFile(statePath,bytes);
+    if (!EncodeState(snapshot,&bytes) || bytes.size()>MaxStateBytes) return StateSaveResult::Failed;
+    return WriteStateFile(statePath,bytes) ? StateSaveResult::Saved : StateSaveResult::Failed;
 }
 
-StateLoadResult LoadDurableState(const TsmHost* host, void* world, DurableState* state)
+StateLoadResult LoadDurableState(const TsmHost* host, void* world, DurableState* state, MismatchedCompanion* mismatch)
 {
-    char name[SaveNameBytes]{},dir[MAX_PATH]{},statePath[MAX_PATH]{},heightPath[MAX_PATH]{};
-    if (!SaveName(world,name,sizeof(name)) || !Paths(host,name,dir,sizeof(dir),statePath,sizeof(statePath),heightPath,sizeof(heightPath))) return StateLoadResult::Unavailable;
+    char path[SaveNameBytes]{},dir[MAX_PATH]{},statePath[MAX_PATH]{},heightPath[MAX_PATH]{};
+    if (!ReadSavePath(world,path) || !Paths(host,SaveSlotName(path),dir,sizeof(dir),statePath,sizeof(statePath),heightPath,sizeof(heightPath))) return StateLoadResult::Unavailable;
     if (GetFileAttributesA(statePath)==INVALID_FILE_ATTRIBUTES) return GetLastError()==ERROR_FILE_NOT_FOUND ? StateLoadResult::Missing : StateLoadResult::Unavailable;
     std::vector<uint8_t> bytes; DurableState parsed; std::array<uint8_t,32> fingerprint{};
     if (!ReadStateFile(statePath,&bytes) || !DecodeState(bytes.data(),bytes.size(),&parsed)) return StateLoadResult::Corrupt;
     if (!HashFile(heightPath,&fingerprint)) return StateLoadResult::Unavailable;
-    if (!FingerprintMatches(parsed,fingerprint)) return StateLoadResult::TerrainMismatch;
-    *state=std::move(parsed); return StateLoadResult::Loaded;
+    const bool matches=FingerprintMatches(parsed,fingerprint);
+    *state=std::move(parsed);
+    if (matches) return StateLoadResult::Loaded;
+    *mismatch={statePath,std::move(bytes)};
+    return StateLoadResult::TerrainMismatch;
+}
+
+bool DiscardMismatchedCompanion(const MismatchedCompanion& mismatch)
+{
+    // Compare and delete through the same handle to protect a replacement
+    // companion that appeared while the dialog was open.
+    HANDLE file=CreateFileA(mismatch.path.c_str(),GENERIC_READ|DELETE,FILE_SHARE_READ,
+        nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    if (file==INVALID_HANDLE_VALUE) {
+        const DWORD error=GetLastError();
+        return error==ERROR_FILE_NOT_FOUND||error==ERROR_PATH_NOT_FOUND;
+    }
+    std::vector<uint8_t> bytes;
+    FILE_DISPOSITION_INFO disposition{TRUE};
+    const bool removed=ReadStateBytes(file,&bytes)&&bytes==mismatch.bytes
+        &&SetFileInformationByHandle(file,FileDispositionInfo,&disposition,sizeof(disposition))!=0;
+    CloseHandle(file);
+    return removed;
 }
 
 } // namespace ew

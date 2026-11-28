@@ -1,21 +1,21 @@
 {
   "steam_app_id": 784150,
-  "game_version": "1.1.1.13",
-  "steam_build_id": "24922914",
-  "tesmio_loader_version": "b0.3.7",
-  "observed_utc": "2026-11-11T18:10:08.3783178Z",
+  "game_version": "1.2.0.9",
+  "steam_build_id": "26953348",
+  "tesmio_loader_version": "0.4.6",
+  "observed_utc": "2026-11-28T02:20:40Z",
   "binaries": [
     {
       "name": "SOVIET64.exe",
-      "size": 10308096,
-      "sha256": "4DF5FBECC75300E3B843AE4E6426761C84AE2E989321C011C6F560BE79122125",
-      "pe_timestamp": "0x6A8D4087"
+      "size": 10616832,
+      "sha256": "3EB4649C01C6A4E01F86ACE3BD8135D6359EC3774CF93E17AB69C0F1B65E6D28",
+      "pe_timestamp": "0x6B05A574"
     },
     {
       "name": "C3DDLL64.dll",
-      "size": 1984000,
-      "sha256": "5D8A0540A01170475392B4650F492582FAB4ED20EEC8755190A053F410247E3A",
-      "pe_timestamp": "0x6A8B496D"
+      "size": 1988096,
+      "sha256": "3CDA80AB81BA3F30ACFB972C3C71CAF460FDC618548F9F87E88D0AAB2B96FA26",
+      "pe_timestamp": "0x6B05A4A4"
     }
   ]
 }

@@ -2,11 +2,11 @@
 
 ## Required files
 
-- Install TesmioLoader in the game directory. The game directory contains `SOVIET64.exe` and `media_soviet`.
+- Install TesmioLoader v0.4.6 for WRSR 1.2.0.9. The game directory contains `SOVIET64.exe` and `media_soviet`.
 - Build the player plugin with `scripts/Build.ps1`.
 - Assemble the local mod package with `scripts/Build-CombinedModPackage.ps1`.
 
-The package contains the three facility definitions, `plugins/EarthworksPlanning.dll`, the RML fallback manifest, `Install-TesmioPlugin.cmd`, and `Install-TesmioPlugin.ps1`. Double-click the CMD wrapper to install and keep the result visible. In a source checkout, first build with `scripts/Build.ps1`; the installer then uses `build/windows-x64/bin/EarthworksPlanning.dll`. Steam Workshop does not install the DLL into TesmioLoader's plugin folder.
+The combined package contains the three facility definitions, `plugins/EarthworksPlanning.dll`, the RML fallback manifest, `Install-TesmioPlugin.cmd`, and `Install-TesmioPlugin.ps1`. Double-click the CMD wrapper to install a local copy. In a source checkout, build with `scripts/Build.ps1`. The installer then uses `build/windows-x64/bin/EarthworksPlanning.dll`. If you also have a subscribed copy, use the [compatibility checklist](COMPATIBILITY_TESTING.md) to identify the copy that loads.
 
 ## Install the plugin for TesmioLoader
 
@@ -20,7 +20,7 @@ The package contains the three facility definitions, `plugins/EarthworksPlanning
 
    Example override: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-TesmioPlugin.ps1 -GameRoot "D:\Games\SovietRepublic"`
 
-4. The installer copies `EarthworksPlanning.dll` to `<game directory>\plugins` and enables `EarthworksPlanning=1` in `tesmioloader.ini`.
+4. The installer copies `EarthworksPlanning.dll` to the `plugins` folder beside `tesmioloader.ini` and enables `EarthworksPlanning=1`.
 5. Start TesmioLoader, then launch the game through it.
 
 The local development launcher stages and enables the plugin automatically in its project-local Tesmio runtime.
