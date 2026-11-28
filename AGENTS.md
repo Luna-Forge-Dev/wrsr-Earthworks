@@ -3,6 +3,7 @@
 These instructions record the user's explicit workflow preferences for this project.
 
 - Latest user instruction: "Dont do the tests yourself, just provide me with test instructions". The user performs all in-game tests from now on. Do not launch/control the game, trigger terrain edits, save/reload test worlds or perform gameplay verification on the user's behalf. Provide an identifiable build and clear test instructions, then use the user's reported results for stage acceptance. Read-only source/log inspection, implementation, builds and appropriate non-game checks remain allowed within authorized work; do not imply these are user in-game acceptance.
+- Give the user the full PowerShell command to launch the game. Give the exact actions to do in the game and the expected results. The user launches the game, sets up the test, and does the in-game checks. After the user reports the result, read the local logs and other available test output. Record each check as passed, failed, or pending.
 
 - Read IMPLEMENTATION_PLAN.md, docs/DECISIONS.md and docs/STAGE_REVIEWS.md before implementing a stage. The revised staged plan supersedes docs/archive/.
 - TesmioLoader is the primary host. RML remains an optional fallback. The plugin uses Tesmio API 4 under either host. Do not load the plugin through both hosts in one game session.
